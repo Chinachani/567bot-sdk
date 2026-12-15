@@ -1,0 +1,27 @@
+{
+  "name": "@567bot/sdk",
+  "version": "0.1.0-dev",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "engines": { "node": ">=22.18" },
+  "files": ["dist"],
+  "scripts": {
+    "generate": "proto-loader-gen-types --grpcLib=@grpc/grpc-js --keepCase --oneofs --defaults --enums=String --longs=String --importFileExtension=.js --outDir=src/generated ../../567bot-protocol/bot567/v2/runtime.proto",
+    "build": "npm run generate && tsc -p tsconfig.json && ../../.venv/bin/python -m grpc_tools.protoc -I ../../567bot-protocol --descriptor_set_out=dist/runtime.bin bot567/v2/runtime.proto",
+    "test": "npm run build && tsc --ignoreConfig --noEmit --target ES2023 --module NodeNext --types node --strict test/worker.ts && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "1.14.7",
+    "@grpc/proto-loader": "0.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "6.0.3"
+  }
+}

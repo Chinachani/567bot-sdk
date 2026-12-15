@@ -1,0 +1,7 @@
+__pycache__/
+*.egg-info/
+*.pyc
+.venv/
+node_modules/
+dist/
+typescript/src/generated/
