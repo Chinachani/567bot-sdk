@@ -198,18 +198,19 @@ Telegram 每页最多 24 个单元格动作，含此类动作的菜单只保存�
 
 若要在消息下方放一组按钮，把 `action` 放进单列表格或无序列表，整块只放动作。Telegram 宿主将它们和「关闭菜单」排在 `reply_markup.inline_keyboard` 中，包括有 `prompt` 的按钮。多列表格、有序列表、混合内容和 `prefill` 草稿保留在富消息正文，正文中带 `prompt` 的名称可直接点按。
 
-将常用输入放在首层菜单。比如同一行用编号打开详情，用名称直接收集参数。两个单元格可以共用同一条命令，插件按是否带参数区分查看和制作。下例适用于已注册 `/meme` 的插件。兼容模式在消息下方使用内联键盘，两种入口仍可点击。
+Meme 0.14.0 的 Telegram 文字列表用模板名收集文字，另设「详情」按钮。同一行的两个动作可以共用命令，按是否带参数区分查看和制作。模板编号保留在兼容指令和内部路由中，界面只显示名称、素材要求和操作。
 
 ```python
 from bot567 import action, message, table
 
-menu = message(table(["编号", "模板"], [[
-    action("#303", "/meme #303"),
-    action("入场券", "/meme #303", prompt="请回复标题，空格后可加副标题。"),
+menu = message(table(["模板", "素材", "操作"], [[
+    action("入场券", "/meme #303", prompt="请回复标题，可用｜补充副标题。"),
+    "1–2 段文字",
+    action("详情", "/meme #303"),
 ]]))
 ```
 
-QQ、OneBot 和纯文本场景降级为输入草稿或命令文本，用户自行发送。提示模式由宿主补上并保留末尾的一个空格。例如 `command` 传 `"/menu ask"`，降级后为 `"/menu ask "`，在 Telegram 引用提示回复“天气”则触发 `/menu ask 天气`。
+QQ 官方也会把符合限制的纯动作无序列表或单列表格放到原生键盘。下例中「刷新」和「预览」走回调，结果以新的被动回复发送。「提问」带 `prompt`，点击只在输入框填入 `"/menu ask "`（含尾空格，`enter=false`）。用户能看到、修改并手动发送整条命令，宿主重新鉴权。请用可公开的命令和参数，填入按钮的 ID 不能作为回调使用。QQ 正文中的动作按草稿或指令展示，OneBot 和纯文本模式展示指令。
 
 ```python
 from bot567 import action, item_list, message
@@ -397,11 +398,18 @@ TypeScript 在 `requiredFeatures` 中加入同一能力，检查 `event.media_li
 
 ### 发送带动作的图片
 
-依赖图片动作的插件在握手中声明 `message.media_stream`、`message.cell_action.v1` 和 `message.photo_actions.v1`。能力声明不授予发送媒体或执行命令的权限。每次调用都要检查 `event.photo_actions`（Go 用 `event.GetPhotoActions()`）以及 `media_limits`。仅允许本次额度内的 `image/png` 和 `image/jpeg`。未开放图片动作时，可省略 `actions` 发送普通图片。没有可用的图片额度时，返回文字消息。
+依赖图片动作的插件在握手中声明 `message.media_stream`、`message.cell_action.v1` 和 `message.photo_actions.v1`。可选图册也可在握手时检查宿主支持的能力，缺项时用文字列表。发送需要 `message.media.send`，每次调用还要检查 `event.photo_actions`（Go 用 `event.GetPhotoActions()`）以及 `media_limits`。只接受额度内的 `image/png` 和 `image/jpeg`。未开放图片动作时可省略 `actions` 发送普通图片。没有可用额度时返回文字。读取用户附图另需 `message.image.read` 和本次 `image_input`。
 
-每图可放 1 至 8 行，每行 1 至 4 个 `Cell.action`，合计最多 24 个，按钮标签最多 32 字。每个动作都须指向本插件已注册且获准使用的命令，不能混入草稿或纯文本单元格。`caption` 可省略，填写时限单行纯文本，最多 128 字。`action_ttl_seconds` 为 0 时使用默认的 300 秒，也可设置为 1 至 300 秒。翻页和引用回复不会延长原有期限。
+每行放 1–4 个 `Cell.action`，合计最多 24 个。每个动作须指向本插件已注册且获准使用的命令，不能混入草稿或纯文本单元格。`caption` 可省略，填写时限单行纯文本，最多 128 字。建议写清操作方法，方便缺图时独立阅读。`action_ttl_seconds` 为 0 时使用默认的 300 秒，也可设置为 1–300 秒。翻页和引用回复沿用原截止时间。
 
-`reply_action` 默认为 0，关闭直接引用图片回复。正数按从上到下、每行从左到右的顺序从 1 开始计数，须选中一个带 `prompt` 的动作。仅发起人可以直接引用图片发送文字，也可以点击该动作后引用提示回复。两条路径共用一次回复机会。以下示例中，直接引用图片回复“春天”会触发 `/menu ask 春天`。
+| 平台 | 图册交互 | `reply_action` |
+| --- | --- | --- |
+| QQ 官方 `qq_official` | 最多 5 行，标签最多 10 字。带 `prompt` 的按钮填入可见命令，含尾空格最多 100 字。无提示的按钮回调后另发结果 | 必须为 `0`，可省略 |
+| Telegram `telegram` | 最多 8 行，标签最多 32 字。图册原位翻页，给「关闭菜单」预留一行和一个动作。带 `prompt` 的按钮打开定向提示 | 图册用 `0`。仅 Telegram 成品可用正数，按行从 1 开始指向带 `prompt` 的动作 |
+
+Meme 0.14.0 的图册每页三列、最多九款，按钮与样图同序。QQ 优先填入模板名，旧的 `/meme #303` 指令仍可手动发送。固定单张样图、整页总览和图册随镜像内置。缺少匹配的内置图册时，QQ 返回当页文字列表，Telegram 可按需拼接自定义组合。QQ 官方素材上传被拒或回执未知时，宿主可以只发原图注和键盘，单独保留上传状态。上传和最终发送都不自动重试。
+
+以下三个示例在 QQ 上均使用 `0`，点「提问」后补充并发送命令。在 Telegram 上用 `2` 选中第二个动作，发起人可直接引用图片回复“春天”触发 `/menu ask 春天`，也可点击「提问」后引用提示回复。两种方式共用一次机会。
 
 假设插件已获准使用 `/menu`，且已检查 `png` 的字节数在本次 PNG 额度内。Python 的 `photo_actions()` 返回 `wire.PhotoActions`，可传给 `Media.from_bytes` 或流式构造函数 `Media(..., actions=controls)`。
 
@@ -414,7 +422,8 @@ def preview(event, png: bytes):
         controls = photo_actions([
             [action("刷新", "/menu")],
             [action("提问", "/menu ask", prompt="请回复问题")],
-        ], caption="预览", reply_action=2, action_ttl_seconds=120)
+        ], caption="预览", reply_action=2 if event.account.platform == "telegram" else 0,
+           action_ttl_seconds=120)
     return Media.from_bytes("preview.png", "image/png", png, actions=controls)
 ```
 
@@ -431,8 +440,12 @@ if event.GetPhotoActions() {
     if err != nil {
         return nil, nil, err
     }
+    var replyAction uint32
+    if event.GetAccount().GetPlatform() == "telegram" {
+        replyAction = 2
+    }
     controls, err = bot.PhotoActions([]*pb.Row{bot.Row(refresh), bot.Row(ask)}, bot.PhotoActionOptions{
-        Caption: "预览", ReplyAction: 2, ActionTTLSeconds: 120,
+        Caption: "预览", ReplyAction: replyAction, ActionTTLSeconds: 120,
     })
     if err != nil {
         return nil, nil, err
@@ -453,7 +466,11 @@ function preview(event: Event, png: Uint8Array) {
   const controls = event.photo_actions ? photoActions([
     [action("刷新", "/menu")],
     [action("提问", "/menu ask", { prompt: "请回复问题" })],
-  ], { caption: "预览", replyAction: 2, actionTtlSeconds: 120 }) : undefined;
+  ], {
+    caption: "预览",
+    replyAction: event.account?.platform === "telegram" ? 2 : 0,
+    actionTtlSeconds: 120,
+  }) : undefined;
   return media("preview.png", "image/png", png, controls);
 }
 ```
