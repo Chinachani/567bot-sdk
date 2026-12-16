@@ -66,7 +66,7 @@ class Conversation(_message.Message):
     def __init__(self, scene: _Optional[_Union[Scene, str]] = ..., id: _Optional[str] = ..., topic_id: _Optional[str] = ...) -> None: ...
 
 class Event(_message.Message):
-    __slots__ = ("account", "conversation", "event_id", "sender_id", "text", "handler", "preferred_language", "image_handle", "media_limits", "private_state", "message_context")
+    __slots__ = ("account", "conversation", "event_id", "sender_id", "text", "handler", "preferred_language", "image_handle", "media_limits", "private_state", "message_context", "image_input")
     ACCOUNT_FIELD_NUMBER: _ClassVar[int]
     CONVERSATION_FIELD_NUMBER: _ClassVar[int]
     EVENT_ID_FIELD_NUMBER: _ClassVar[int]
@@ -78,6 +78,7 @@ class Event(_message.Message):
     MEDIA_LIMITS_FIELD_NUMBER: _ClassVar[int]
     PRIVATE_STATE_FIELD_NUMBER: _ClassVar[int]
     MESSAGE_CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_INPUT_FIELD_NUMBER: _ClassVar[int]
     account: Account
     conversation: Conversation
     event_id: str
@@ -89,7 +90,16 @@ class Event(_message.Message):
     media_limits: _containers.RepeatedCompositeFieldContainer[MediaLimit]
     private_state: PrivateState
     message_context: MessageContext
-    def __init__(self, account: _Optional[_Union[Account, _Mapping]] = ..., conversation: _Optional[_Union[Conversation, _Mapping]] = ..., event_id: _Optional[str] = ..., sender_id: _Optional[str] = ..., text: _Optional[str] = ..., handler: _Optional[str] = ..., preferred_language: _Optional[str] = ..., image_handle: _Optional[str] = ..., media_limits: _Optional[_Iterable[_Union[MediaLimit, _Mapping]]] = ..., private_state: _Optional[_Union[PrivateState, _Mapping]] = ..., message_context: _Optional[_Union[MessageContext, _Mapping]] = ...) -> None: ...
+    image_input: ImageInput
+    def __init__(self, account: _Optional[_Union[Account, _Mapping]] = ..., conversation: _Optional[_Union[Conversation, _Mapping]] = ..., event_id: _Optional[str] = ..., sender_id: _Optional[str] = ..., text: _Optional[str] = ..., handler: _Optional[str] = ..., preferred_language: _Optional[str] = ..., image_handle: _Optional[str] = ..., media_limits: _Optional[_Iterable[_Union[MediaLimit, _Mapping]]] = ..., private_state: _Optional[_Union[PrivateState, _Mapping]] = ..., message_context: _Optional[_Union[MessageContext, _Mapping]] = ..., image_input: _Optional[_Union[ImageInput, _Mapping]] = ...) -> None: ...
+
+class ImageInput(_message.Message):
+    __slots__ = ("jpeg", "unavailable")
+    JPEG_FIELD_NUMBER: _ClassVar[int]
+    UNAVAILABLE_FIELD_NUMBER: _ClassVar[int]
+    jpeg: bytes
+    unavailable: bool
+    def __init__(self, jpeg: _Optional[bytes] = ..., unavailable: _Optional[bool] = ...) -> None: ...
 
 class MessageContext(_message.Message):
     __slots__ = ("sender_name", "member_nickname", "member_role", "has_avatar", "kind", "card_type", "mentions", "attachments")

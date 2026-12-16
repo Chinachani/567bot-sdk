@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 
 import grpc
 
+from ._image_input import read_image_input
 from ._worker import Media, serve as _serve
 from .adapter import Adapter
 from .v2 import runtime_pb2 as wire

@@ -18,6 +18,7 @@ import type { Cell } from "./generated/bot567/v2/Cell.js";
 
 export type { AdapterHandlers, Block, Button, Cell, Event, Message };
 export { ButtonStyle };
+export { readImageInput, type ImageInput } from "./image-input.js";
 export type { MessageContext__Output as MessageContext } from "./generated/bot567/v2/MessageContext.js";
 export { receiveMedia, type MediaPolicy } from "./receive-media.js";
 export type { MediaHeader__Output as MediaHeader } from "./generated/bot567/v2/MediaHeader.js";

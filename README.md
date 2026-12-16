@@ -207,6 +207,34 @@ Python 和 TypeScript 读 `event.preferred_language`，Go 读 `event.GetPreferre
 
 引用回复不需要读取上下文。依赖此能力时声明 `message.quote_source.v1`。QQ 仅在当前指令有可靠索引时引用，其他情况保留普通回复。请勿因没有引用样式重发消息。
 
+## 读取本条指令附带的图片
+
+签名清单单独申请 `message.image.read`，在 Python 的 `required_features`、Go 的 `RequiredFeatures` 或 TypeScript 的 `requiredFeatures` 中加入 `message.image_input.v1`。宿主只为获准的文本指令提供 `Event.image_input`。图片回发权限 `message.image.reply` 与读取权限相互独立。
+
+| SDK | 调用 | 本次不可读 | 附图读取失败 | 已启用且本次无图 | 有图 |
+| --- | --- | --- | --- | --- | --- |
+| Python | `image = bot567.read_image_input(event)` | `image is None` | `image.unavailable` | `not image.jpeg` | `image.jpeg`（`bytes`） |
+| Go | `image, err := bot567.ReadImageInput(event)` | `image == nil` | `image.Unavailable` | `len(image.Jpeg) == 0` | `image.Jpeg`（`[]byte`） |
+| TypeScript | `const image = readImageInput(event)` | `image === null` | `image.unavailable` | `image.jpeg.length === 0` | `image.jpeg`（`Buffer`） |
+
+先处理校验错误，再按表从左到右判断。字段缺失表示本次不可读，空消息表示本次无图。读取失败时字节串也为空，因此要先检查 `unavailable`。例如在 Python 处理器里可以这样提示用户。
+
+```python
+from bot567 import message, paragraph, read_image_input
+
+def handle(event):
+    image = read_image_input(event)
+    if image is None:
+        return message(paragraph("本次无法读取图片。"))
+    if image.unavailable:
+        return message(paragraph("附图读取失败，请换一张图片重试。"))
+    if not image.jpeg:
+        return message(paragraph("请在发送指令时附上一张图片。"))
+    return message(paragraph(f"收到 {len(image.jpeg)} 字节的缩略图。"))
+```
+
+宿主交付已去除元数据的静态 JPEG 缩略图，最长边 320 像素，最多 32768 字节。助手只返回本次的缩略图字节和失败标志，不提供原图地址、文件路径或平台文件 ID。请勿记录图片内容。遇到冲突状态、JPEG 结构异常或超限时，Python 抛出 `ValueError`，Go 返回非空 `err`，TypeScript 抛出 `Error`。
+
 ## 回发本条指令附带的图片
 
 在握手中声明 `message.image_reply`，签名清单另行申请 `message.image.reply`。宿主只提供当次调用的随机句柄。先检查句柄是否为空，空时用普通文字说明用法。以下函数返回一条完整回复，禁止再包进 `message()` 或附加其他内容。
