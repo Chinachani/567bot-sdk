@@ -23,6 +23,27 @@ plugin = Plugin("example.ask", ["/ask"], ["help"], handle)
 
 应用入口调用 `plugin.serve(path)`，传入私有目录内未使用的 Unix Socket 绝对路径。回调可能并发执行。不要记录原始事件、凭据或用户文本。
 
+### 单账号适配器
+
+在 SDK 根目录运行 `PYTHONPATH=python python -B -m unittest discover -s python/tests`。完整的[离线适配器](python/examples/adapter.py)以模拟账号 `100` 发送两条指令并重复投递第二条，适合检查去重。它只接受模拟会话，未登录任何平台。
+
+```python
+from bot567 import Adapter
+
+adapter = Adapter("onebot_v11", "100", watch=watch, authorize=authorize,
+                  send=send, send_media=send_media)
+adapter.serve(path)
+```
+
+| 回调 | 实现要求 |
+| --- | --- |
+| `watch(context)` | 返回 `wire.Incoming` 迭代器。连接通过身份验证后分配新的 `connection_id`，断线时提供单独的 `wire.Incoming(link=wire.LINK_OFFLINE)`。通过 `context.add_callback` 唤醒阻塞读取，订阅退出后释放资源 |
+| `authorize(route)` | 检查当前连接、目标会话、话题及图片引用，明确返回 `True` 才放行。该检查会重复执行，不能消费引用或产生其他副作用 |
+| `send(route, context)` | 只通过对应连接发送文本或原会话的有效图片引用。使用图片前原子消费一次性引用。返回 `wire.Receipt` |
+| `send_media(route, media, context)` | 可省略。只在帧、长度、摘要、正常结束和路由复查通过后执行。`media.source` 已定位至开头，回调结束即关闭 |
+
+服务仅允许一个活跃订阅。由 SDK 处理 `bot567-watch` 能力协商，未协商图片时跳过整个带图事件。当前 Python 接收入口采用 OneBot V11 的 PNG、JPEG、MP4 范围，最多 8,000,000 字节，每账号同时接收一份，超过 256 KiB 时使用临时文件。提供可写的私有临时目录。传输实现仍须核验平台限制、文件内容及发送时的连接，切勿在断线后改用新连接发送旧请求。
+
 ## Go
 
 在 `go/` 运行 `go test -race ./...`。用 `Plugin{ID, Commands, Handlers, OnEvent}` 注册事件处理器，`Serve(ctx, path)` 启动本地服务。适配器使用单独的 `ServeAdapter(ctx, path, server)`。进程退出前取消上下文。
@@ -60,6 +81,8 @@ await servePlugin(process.argv[2], {
 ```
 
 适配器单独调用 `serveAdapter(path, { Watch, Send }, signal)`，自行校验平台账号、连接代次和目标。两种服务不能共享同一路径。见 [跨进程测试样例](typescript/test/worker.ts)。Node.js 直接执行该 `.ts` 样例需要支持类型擦除的运行时，已使用 24.19.0 验证。
+
+需要接收媒体时添加 `SendMedia`。先捕获本次已协商媒体的订阅，再使用 `receiveMedia(call, policy, signal)`。`policy.maxBytes` 是单份文件的内存上限，`allowHeader` 限制文件类型和大小，`allowRoute` 在读取内容前及流正常结束后检查同一订阅、账号、连接和目标。校验通过后返回 `{ route, header, data }`，`data` 为 `Buffer`。每个账号最多并行接收两份。仅在平台确认后返回 `ACCEPTED`，上传成功单独记为 `UPLOADED`。发送后超时或断线时保留未知结果。
 
 ## 卡片与可选列表
 
@@ -143,6 +166,7 @@ TypeScript 在 `requiredFeatures` 中加入同一能力，检查 `event.media_li
 ## 运行边界
 
 默认目录权限为 0700，需由当前用户持有。SDK 不提供不可信代码隔离或平台登录，插件不得读取平台凭据或直接访问宿主数据库。
+
 ## 本人私聊存储
 
 插件须在握手依赖中加入 `state.private.v1`，签名清单申请 `state.private`。无快照时给出不可用提示，不能把它当成空库。新用户有快照，初始版本和内容均为空值。三端助手都从事件中复制原版本，返回带条件更新的消息。只读回复不调用助手。

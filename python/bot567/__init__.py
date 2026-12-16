@@ -1,18 +1,12 @@
-"""Local Python worker for trusted development plugins."""
+"""Local Python workers for trusted development plugins and adapters."""
 
-import os
 import hashlib
-import io
-import signal
-import stat
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
-from pathlib import Path
-from typing import BinaryIO
 
 import grpc
 
+from ._worker import Media, serve as _serve
+from .adapter import Adapter
 from .v2 import runtime_pb2 as wire
 from .v2 import runtime_pb2_grpc as rpc
 
@@ -80,19 +74,6 @@ def reply_image(event: wire.Event) -> wire.Message:
     return message(wire.Block(reply_image=event.image_handle))
 
 
-@dataclass(frozen=True)
-class Media:
-    """The SDK closes source on completion, failure or cancellation."""
-    name: str
-    mime: str
-    size: int
-    source: BinaryIO
-
-    @classmethod
-    def from_bytes(cls, name: str, mime: str, data: bytes):
-        return cls(name, mime, len(data), io.BytesIO(data))
-
-
 class Plugin(rpc.PluginServicer):
     def __init__(self, plugin_id: str, commands: Sequence[str], handlers: Sequence[str],
                  handle: Callable[[wire.Event], wire.Message | Media], *,
@@ -109,11 +90,16 @@ class Plugin(rpc.PluginServicer):
 
     def _dispatch(self, request, context):
         kind = request.WhichOneof("content")
-        if kind == "handler" and request.handler in self.manifest.handlers:
-            return self.handle(request)
-        if kind == "text" and request.text.partition(" ")[0] in self.manifest.commands:
-            return self.handle(request)
-        context.abort(grpc.StatusCode.PERMISSION_DENIED, "Unregistered operation")
+        if not ((kind == "handler" and request.handler in self.manifest.handlers)
+                or (kind == "text" and request.text.partition(" ")[0] in self.manifest.commands)):
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, "Unregistered operation")
+        try:
+            reply = self.handle(request)
+        except Exception:
+            context.abort(grpc.StatusCode.INTERNAL, "Plugin operation failed")
+        if not isinstance(reply, (Media, wire.Message)):
+            context.abort(grpc.StatusCode.INTERNAL, "Invalid plugin reply")
+        return reply
 
     def Handle(self, request, context):
         response = self._dispatch(request, context)
@@ -155,25 +141,4 @@ class Plugin(rpc.PluginServicer):
             yield wire.ReplyFrame(sha256=digest.digest())
 
     def serve(self, path: str) -> None:
-        sock = Path(path)
-        directory = sock.parent.lstat()
-        if (not sock.is_absolute() or any(c in path for c in "?#%")
-                or not stat.S_ISDIR(directory.st_mode)
-                or directory.st_uid != os.getuid() or directory.st_mode & 0o077
-                or os.path.lexists(sock) or sock.resolve() != sock):
-            raise ValueError("Use a new socket inside a private directory")
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            server = grpc.server(pool, maximum_concurrent_rpcs=16, options=(
-                ("grpc.max_receive_message_length", 65536),
-                ("grpc.max_send_message_length", 65536),
-            ))
-            rpc.add_PluginServicer_to_server(self, server)
-            creds = grpc.local_server_credentials(grpc.LocalConnectionType.UDS)
-            if not server.add_secure_port(f"unix://{sock}", creds):
-                raise RuntimeError("Cannot bind worker socket")
-            server.start()
-            signal.signal(signal.SIGTERM, lambda *_: server.stop(2))
-            try:
-                server.wait_for_termination()
-            finally:
-                server.stop(2).wait()
+        _serve(path, self, rpc.add_PluginServicer_to_server)

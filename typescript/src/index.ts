@@ -5,6 +5,7 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import * as grpc from "@grpc/grpc-js";
 import { loadFileDescriptorSetFromBuffer } from "@grpc/proto-loader";
 import { shutdown } from "./shutdown.js";
+import { chunkSize } from "./receive-media.js";
 import type { ProtoGrpcType } from "./generated/runtime.js";
 import type { AdapterHandlers } from "./generated/bot567/v2/Adapter.js";
 import type { PluginHandlers } from "./generated/bot567/v2/Plugin.js";
@@ -15,6 +16,8 @@ import type { ReplyFrame } from "./generated/bot567/v2/ReplyFrame.js";
 import type { Cell } from "./generated/bot567/v2/Cell.js";
 
 export type { AdapterHandlers, Block, Cell, Event, Message };
+export { receiveMedia, type MediaPolicy } from "./receive-media.js";
+export type { MediaHeader__Output as MediaHeader } from "./generated/bot567/v2/MediaHeader.js";
 export type { Incoming } from "./generated/bot567/v2/Incoming.js";
 export type { Receipt } from "./generated/bot567/v2/Receipt.js";
 export type { Delivery__Output as Delivery } from "./generated/bot567/v2/Delivery.js";
@@ -97,7 +100,7 @@ async function sendFrames(call: grpc.ServerWritableStream<Event, ReplyFrame>, re
   }
   await write({ media: { name, mime, size } });
   const hash = createHash("sha256");
-  let chunk = Buffer.alloc(Math.min(size, 32768)), used = 0, left = size;
+  let chunk = Buffer.alloc(Math.min(size, chunkSize)), used = 0, left = size;
   for await (const data of source) {
     signal.throwIfAborted();
     if (!data.length || data.length > left) throw new Error("Invalid length");
@@ -110,7 +113,7 @@ async function sendFrames(call: grpc.ServerWritableStream<Event, ReplyFrame>, re
       if (used === chunk.length) {
         hash.update(chunk);
         await write({ chunk });
-        chunk = Buffer.alloc(Math.min(left, 32768));
+        chunk = Buffer.alloc(Math.min(left, chunkSize));
         used = 0;
       }
     }
@@ -251,6 +254,26 @@ export async function servePlugin(path: string, options: PluginOptions, signal: 
 // Adapter implementations are separately trusted and receive no plugin RPCs.
 export async function serveAdapter(path: string, handlers: Pick<AdapterHandlers, "Watch" | "Send"> & Partial<Pick<AdapterHandlers, "SendMedia">>, signal: AbortSignal): Promise<void> {
   const server = localServer();
-  server.addService(v2.Adapter.service, handlers);
+  const { SendMedia } = v2.Adapter.service;
+  server.addService({
+    ...v2.Adapter.service,
+    SendMedia: {
+      ...SendMedia,
+      requestDeserialize(bytes: Buffer) {
+        try {
+          const frame = SendMedia.requestDeserialize(bytes);
+          // proto-loader discards unknown fields. A valid header has all three
+          // fields populated, so re-encoding preserves length in any field order.
+          if (frame.media && SendMedia.requestSerialize({ media: frame.media }).length !== bytes.length) {
+            return {};
+          }
+          return frame;
+        } catch {
+          // Treat malformed protobuf as an invalid frame, including after the digest.
+          return {};
+        }
+      },
+    },
+  }, handlers);
   await listen(path, server, signal);
 }
