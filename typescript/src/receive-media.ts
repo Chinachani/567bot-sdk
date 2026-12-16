@@ -17,7 +17,7 @@ export interface MediaPolicy {
   /** Per-file memory budget in bytes. Only two simultaneous receives per account. */
   maxBytes: number;
   /** Check the account, session and destination both before reading and at EOF. */
-  allowRoute(route: Delivery): boolean;
+  allowRoute(route: Delivery): boolean | Promise<boolean>;
   /** Restrict the supported names, formats and per-format sizes before allocation. */
   allowHeader(header: MediaHeader): boolean;
 }
@@ -62,7 +62,8 @@ export async function receiveMedia(
     if (!route?.account?.platform || !route.account.bot_id || !route.conversation?.id ||
         !["PRIVATE", "GROUP"].includes(route.conversation.scene) ||
         !route.connection_id || !route.delivery_id || route.plain_text || route.image_ref ||
-        policy.allowRoute(route) !== true) throw invalid;
+        await policy.allowRoute(route) !== true) throw invalid;
+    checkCancelled();
 
     const key = JSON.stringify([route.account.platform, route.account.bot_id]);
     const count = activeByAccount.get(key) ?? 0;
@@ -88,7 +89,7 @@ export async function receiveMedia(
     if (!Buffer.isBuffer(sha256) || !hash.digest().equals(sha256)) throw invalid;
     if (!(await frames.next()).done || !call.readableEnded) throw invalid;
     checkCancelled();
-    if (policy.allowRoute(route) !== true) throw invalid;
+    if (await policy.allowRoute(route) !== true) throw invalid;
     checkCancelled();
     return { route, header, data };
   } finally {

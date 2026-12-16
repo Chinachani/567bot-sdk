@@ -18,13 +18,13 @@ export function readImageInput(event: Event): ImageInput | null {
   }
   const copy = Buffer.alloc(jpeg.byteLength);
   copy.set(jpeg);
-  if (copy.length && !isThumbnail(copy)) throw new Error("Invalid image input");
+  if (copy.length && !validJpeg(copy, "thumbnail")) throw new Error("Invalid image input");
   return { jpeg: copy, unavailable };
 }
 
 // Check the JPEG framing and dimensions without allocating a pixel buffer.
-// Allow a plain JFIF header, but no embedded thumbnails, metadata or comments.
-function isThumbnail(data: Buffer): boolean {
+// Only the original may contain metadata, never a multi-picture container.
+export function validJpeg(data: Buffer, kind: "thumbnail" | "original"): boolean {
   if (data.length < 4 || data.readUInt16BE(0) !== 0xffd8) return false;
   let frame = false, quantization = false, huffman = false, scanned = false;
   let pos = 2;
@@ -41,7 +41,9 @@ function isThumbnail(data: Buffer): boolean {
     if (size < 2 || pos + size > data.length) return false;
     const start = pos + 2;
     pos += size;
-    if (marker === 0xe0) {
+    if (kind === "original" && ((marker >= 0xe0 && marker <= 0xef) || marker === 0xfe)) {
+      if (marker === 0xe2 && size >= 6 && data.toString("latin1", start, start + 4) === "MPF\0") return false;
+    } else if (marker === 0xe0) {
       if (size !== 16 || data.toString("latin1", start, start + 5) !== "JFIF\0" ||
           data.readUInt16BE(pos - 2) !== 0) return false;
     } else if (marker === 0xdb) {
@@ -53,7 +55,9 @@ function isThumbnail(data: Buffer): boolean {
     } else if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
       if (frame || size < 11 || data[start] !== 8 || size !== 8 + 3 * data.readUInt8(start + 5)) return false;
       const height = data.readUInt16BE(start + 1), width = data.readUInt16BE(start + 3);
-      if (!width || !height || width > 320 || height > 320) return false;
+      const limit = kind === "thumbnail" ? 320 : 4096;
+      if (![1, 3, 4].includes(data.readUInt8(start + 5)) || !width || !height ||
+          width > limit || height > limit || width * height > 2_500_000) return false;
       frame = true;
     } else if (marker === 0xda) {
       if (!frame || !quantization || !huffman || size < 8 || size !== 6 + 2 * data.readUInt8(start)) return false;

@@ -21,17 +21,18 @@ _MEDIA = "message.media_stream"
 _IMAGE = "message.image_reply"
 _IMAGE_INPUT = "message.image_input.v1"
 _LINK = "account.link.v1"
-_READ_TTL = 15
-_MAX_READS = 256
+_IMAGE_TTL = 15
+_MAX_IMAGES = 256
 _MAX_IMAGE_BYTES = 4 << 20
 
 
 @dataclass
-class _ImageRead:
+class _ImageGrant:
     request: wire.ImageRequest
     generation: int
     expires: float
-    spent: bool = False
+    read: bool
+    echo: bool = True
 
 
 def _id(value: str) -> bool:
@@ -222,7 +223,7 @@ class Adapter(rpc.AdapterServicer):
         self._send = send
         self._send_media = send_media
         self._read_image = read_image
-        self._reads: dict[str, _ImageRead] = {}
+        self._images: dict[str, _ImageGrant] = {}
         self._download = threading.Lock()
         self._lock = threading.Lock()
         self._upload = threading.Lock()
@@ -234,21 +235,21 @@ class Adapter(rpc.AdapterServicer):
     def serve(self, path: str) -> None:
         serve(path, self, rpc.add_AdapterServicer_to_server)
 
-    def _register_image(self, event: wire.Incoming) -> bool:
+    def _issue_image(self, event: wire.Incoming, *, read: bool) -> bool:
         # Called under _lock. Keep spent and superseded entries until the
-        # original deadline so a redelivery cannot renew the same read.
+        # original deadline so a redelivery cannot renew either operation.
         now = time.monotonic()
-        self._reads = {ref: entry for ref, entry in self._reads.items() if now < entry.expires}
-        if len(self._reads) >= _MAX_READS or event.image_ref in self._reads:
+        self._images = {ref: entry for ref, entry in self._images.items() if now < entry.expires}
+        if len(self._images) >= _MAX_IMAGES or event.image_ref in self._images:
             return False
         if any(entry.request.event_id == event.event_id and entry.request.conversation == event.conversation
-               for entry in self._reads.values()):
+               for entry in self._images.values()):
             return False
         request = wire.ImageRequest(
             account=self._account, conversation=event.conversation, connection_id=event.connection_id,
             event_id=event.event_id, sender_id=event.sender_id, image_ref=event.image_ref,
         )
-        self._reads[event.image_ref] = _ImageRead(request, self._generation, now + _READ_TTL)
+        self._images[event.image_ref] = _ImageGrant(request, self._generation, now + _IMAGE_TTL, read=read)
         return True
 
     def Watch(self, request, context):
@@ -280,24 +281,26 @@ class Adapter(rpc.AdapterServicer):
                 if (kind not in ("text", "callback_token") or not _id(event.connection_id)
                         or not _room(event.conversation) or not _id(event.sender_id)
                         or not _id(event.event_id) or (event.image_ref and not _id(event.image_ref))
-                        or (event.conversation.scene == wire.PRIVATE and event.conversation.id != event.sender_id)):
+                        or event.HasField("message_context") or bool(event.source_reference)
+                        or (event.conversation.scene == wire.PRIVATE and event.conversation.id != event.sender_id)
+                        or (event.reply_to and not _id(event.reply_to))
+                        or (kind == "text" and (not event.text.strip() or len(event.text) > 4096))
+                        or (kind == "callback_token" and (event.image_ref or not _id(event.callback_token)))):
+                    raise ValueError
+                outgoing = wire.Incoming()
+                outgoing.CopyFrom(event)
+                outgoing.media_stream = _MEDIA in features and self._send_media is not None
+                outgoing.image_read = can_read and kind == "text"
+                if outgoing.ByteSize() > 16384:
                     raise ValueError
                 with self._lock:
                     if self._connection != event.connection_id:
                         self._generation += 1
                         self._connection = event.connection_id
-                if event.image_ref and _IMAGE not in features:
                     # Dropping only the reference changes the meaning of the command.
-                    continue
-                outgoing = wire.Incoming()
-                outgoing.CopyFrom(event)
-                outgoing.media_stream = _MEDIA in features and self._send_media is not None
-                outgoing.image_read = can_read and kind == "text" and bool(outgoing.text.strip())
-                if outgoing.ByteSize() > 16384:
-                    raise ValueError
-                if outgoing.image_read and outgoing.image_ref:
-                    with self._lock:
-                        outgoing.image_read = self._register_image(outgoing)
+                    if outgoing.image_ref and (_IMAGE not in features or not self._issue_image(
+                            outgoing, read=outgoing.image_read)):
+                        continue
                 yield outgoing
         except Exception:
             context.abort(grpc.StatusCode.INTERNAL, "Adapter subscription failed")
@@ -308,10 +311,11 @@ class Adapter(rpc.AdapterServicer):
                 self._connection = ""
                 self._generation += 1
 
-    def _allowed(self, d, context, *, media=False, expected=None):
+    def _allowed(self, d, context, *, media=False, expected=None, claim_echo=False):
         if (d.account != self._account or not _room(d.conversation) or not _id(d.delivery_id)
                 or not _id(d.connection_id) or not context.is_active()):
             return None
+        grant = None
         with self._lock:
             watch = self._subscription
             generation = self._generation
@@ -324,6 +328,13 @@ class Adapter(rpc.AdapterServicer):
             elif d.image_ref:
                 if _IMAGE not in self._features or d.plain_text or not _id(d.image_ref):
                     return None
+                if claim_echo:
+                    # Match and spend under the same lock, before external policy or I/O.
+                    grant = self._images.get(d.image_ref)
+                    if (grant is None or not grant.echo or grant.generation != generation
+                            or grant.request.conversation != d.conversation or time.monotonic() >= grant.expires):
+                        return None
+                    grant.echo = False
             elif not d.plain_text.strip() or len(d.plain_text) > 4096:
                 return None
         # Policy checks can block. Avoid holding the watch lock across user
@@ -334,13 +345,14 @@ class Adapter(rpc.AdapterServicer):
             return None
         with self._lock:
             if (self._subscription is not watch or not watch.is_active()
-                    or not context.is_active() or self._generation != generation):
+                    or not context.is_active() or self._generation != generation
+                    or (grant is not None and time.monotonic() >= grant.expires)):
                 return None
             return generation
 
     def Send(self, request, context):
         try:
-            if self._allowed(request, context) is None:
+            if self._allowed(request, context, claim_echo=True) is None:
                 return wire.Receipt(status=wire.Receipt.REJECTED)
             receipt = self._send(request, context)
             if not isinstance(receipt, wire.Receipt):
@@ -354,12 +366,12 @@ class Adapter(rpc.AdapterServicer):
         # Capture the exact grant at RPC entry, before a lazy stream can
         # cross a reconnect or acquire a reference issued later.
         with self._lock:
-            entry = self._reads.get(request.image_ref)
+            entry = self._images.get(request.image_ref)
             if entry is not None and entry.request != request:
                 entry = None
         return self._stream_image(entry, context)
 
-    def _check_read(self, entry: _ImageRead, context) -> None:
+    def _check_read(self, entry: _ImageGrant, context) -> None:
         if not context.is_active():
             context.abort(grpc.StatusCode.CANCELLED, "Image read cancelled")
         with self._lock:
@@ -369,7 +381,7 @@ class Adapter(rpc.AdapterServicer):
         if not valid:
             context.abort(grpc.StatusCode.PERMISSION_DENIED, "Image reference unavailable")
 
-    def _authorize_read(self, entry: _ImageRead, route: wire.Delivery, context) -> None:
+    def _authorize_read(self, entry: _ImageGrant, route: wire.Delivery, context) -> None:
         try:
             allowed = self._allowed(route, context, expected=entry.generation)
         except Exception:  # noqa: BLE001 - Transport policy errors may contain private references.
@@ -378,7 +390,7 @@ class Adapter(rpc.AdapterServicer):
         if allowed is None:
             context.abort(grpc.StatusCode.PERMISSION_DENIED, "Image reference unavailable")
 
-    def _stream_image(self, entry: _ImageRead | None, context):
+    def _stream_image(self, entry: _ImageGrant | None, context):
         if self._read_image is None:
             context.abort(grpc.StatusCode.UNIMPLEMENTED, "Image reading unavailable")
         if entry is None:
@@ -387,16 +399,15 @@ class Adapter(rpc.AdapterServicer):
             context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "Image reader busy")
         try:
             self._check_read(entry, context)
-            if entry.spent:
+            # The download slot serializes reads. A busy reader never consumes a grant.
+            if not entry.read:
                 context.abort(grpc.StatusCode.PERMISSION_DENIED, "Image reference unavailable")
+            entry.read = False
             request = entry.request
             route = wire.Delivery(
                 account=request.account, conversation=request.conversation, connection_id=request.connection_id,
                 delivery_id=request.event_id, image_ref=request.image_ref,
             )
-            # Serialize claims, including failed and cancelled fetches. Neither
-            # policy nor platform I/O may hold the subscription lock.
-            entry.spent = True
             self._authorize_read(entry, route, context)
             query = wire.ImageRequest()
             query.CopyFrom(request)

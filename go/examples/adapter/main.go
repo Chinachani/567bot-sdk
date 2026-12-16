@@ -64,11 +64,14 @@ func main() {
 				return false
 			}
 			if *withImage {
-				return d.DeliveryId == "8" && d.ImageRef != "" && d.ImageRef == imageRef.Load()
+				return d.DeliveryId != "" && d.ImageRef != "" && d.ImageRef == imageRef.Load()
 			}
 			return d.ImageRef == ""
 		},
 		Send: func(ctx context.Context, d *pb.Delivery) (*pb.Receipt, error) {
+			if *withImage && ctx.Err() == nil && d.ImageRef != "" && d.ImageRef == imageRef.Load() {
+				return &pb.Receipt{Status: pb.Receipt_ACCEPTED, MessageId: "125"}, nil
+			}
 			text := d.PlainText
 			valid := text == "fixture" || strings.HasPrefix(text, "【长列表示例】") || strings.HasPrefix(text, "【工具菜单】")
 			if ctx.Err() != nil || *withImage || !valid {

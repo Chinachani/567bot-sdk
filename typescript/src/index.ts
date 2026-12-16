@@ -6,6 +6,8 @@ import * as grpc from "@grpc/grpc-js";
 import { loadFileDescriptorSetFromBuffer } from "@grpc/proto-loader";
 import { shutdown } from "./shutdown.js";
 import { chunkSize } from "./receive-media.js";
+import { accountHandlers, type AccountAdapterOptions } from "./account-adapter.js";
+import { imageSourceHeader } from "./image-source.js";
 import type { ProtoGrpcType } from "./generated/runtime.js";
 import type { AdapterHandlers } from "./generated/bot567/v2/Adapter.js";
 import type { PluginHandlers } from "./generated/bot567/v2/Plugin.js";
@@ -16,7 +18,7 @@ import type { Message } from "./generated/bot567/v2/Message.js";
 import type { ReplyFrame } from "./generated/bot567/v2/ReplyFrame.js";
 import type { Cell } from "./generated/bot567/v2/Cell.js";
 
-export type { AdapterHandlers, Block, Button, Cell, Event, Message };
+export type { AccountAdapterOptions, AdapterHandlers, Block, Button, Cell, Event, Message };
 export { ButtonStyle };
 export { readImageInput, type ImageInput } from "./image-input.js";
 export type { MessageContext__Output as MessageContext } from "./generated/bot567/v2/MessageContext.js";
@@ -143,10 +145,13 @@ export async function sendImageSource(
 ): Promise<void> {
   if (!data.length || data.length > 4 << 20 || call.cancelled) throw new Error("Image unavailable");
   signal.throwIfAborted();
-  const bytes = Buffer.from(data);
-  const png = bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"));
-  const jpeg = bytes.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"));
-  if (!png && !jpeg) throw new Error("Unsupported image");
+  await writeImage(call, Buffer.from(data), signal, () => true);
+}
+
+async function writeImage(
+  call: Parameters<AdapterHandlers["ReadImage"]>[0], bytes: Buffer, signal: AbortSignal, valid: () => boolean,
+) {
+  const header = imageSourceHeader(bytes);
   const controller = new AbortController();
   const cancel = () => controller.abort();
   const active = AbortSignal.any([signal, controller.signal]);
@@ -154,14 +159,16 @@ export async function sendImageSource(
   try {
     const write = async (frame: ReplyFrame) => {
       active.throwIfAborted();
+      if (!valid() || call.cancelled) throw new Error("Image expired");
       if (!call.write(frame)) await once(call, "drain", { signal: active });
     };
-    await write({ media: { name: png ? "input.png" : "input.jpg", mime: png ? "image/png" : "image/jpeg", size: bytes.length } });
+    await write({ media: header });
     for (let offset = 0; offset < bytes.length; offset += chunkSize) {
       await write({ chunk: bytes.subarray(offset, offset + chunkSize) });
     }
     await write({ sha256: createHash("sha256").update(bytes).digest() });
     active.throwIfAborted();
+    if (!valid() || call.cancelled) throw new Error("Image expired");
     call.end();
   } finally {
     call.off("cancelled", cancel);
@@ -333,6 +340,12 @@ export async function servePlugin(path: string, options: PluginOptions, signal: 
   };
   server.addService(v2.Plugin.service, implementation);
   await listen(path, server, signal);
+}
+
+/** Serve one account with connection-bound delivery and single-use image references. */
+export async function serveAccountAdapter(path: string, options: AccountAdapterOptions, signal: AbortSignal) {
+  const handlers = accountHandlers(options, signal, v2.Adapter.service.Watch.responseSerialize, writeImage);
+  await serveAdapter(path, handlers, signal);
 }
 
 // Adapter implementations are separately trusted and receive no plugin RPCs.

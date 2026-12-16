@@ -1,9 +1,9 @@
 // Executed as a separate process by the host interoperability tests.
 import {
-  buttons, card, heading, itemList, message, paragraph, prefill, receiveMedia, replyImage, sendImageSource, serveAdapter, servePlugin, table, media, withPrivateState,
+  buttons, card, heading, itemList, message, paragraph, prefill, replyImage, serveAccountAdapter, servePlugin, table, media, withPrivateState,
 } from "@567bot/sdk";
 import { randomUUID } from "node:crypto";
-import { status } from "@grpc/grpc-js";
+import { once } from "node:events";
 import { crc32, deflateSync, inflateSync } from "node:zlib";
 
 const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
@@ -89,94 +89,51 @@ process.once("SIGINT", () => lifetime.abort());
 const [, , socket, kind] = process.argv;
 if (!socket) throw new Error("Missing socket");
 
-if (kind === "image-adapter") {
-  let current: { ref: string; life: AbortController; until: number; spent: boolean } | undefined;
-  await serveAdapter(socket, {
-    Watch(call) {
-      const features = call.metadata.get("bot567-watch").flatMap(v => v.toString().split(",").map(s => s.trim()));
-      if (current || call.request.bot_id !== "100" || call.request.platform !== "onebot_v11" ||
-          !features.includes("message.image_reply") || !features.includes("message.image_input.v1")) {
-        call.end();
-        return;
+if (kind === "image-adapter" || kind === "adapter") {
+  const withImage = kind === "image-adapter";
+  const base = { conversation: { scene: "PRIVATE", id: "300" }, sender_id: "300", connection_id: "session" } as const;
+  let reference = "";
+  await serveAccountAdapter(socket, {
+    platform: "onebot_v11", botId: "100",
+    async watch(emit, signal) {
+      await emit({ link: "LINK_ONLINE" });
+      if (withImage) {
+        reference = randomUUID();
+        await emit({ ...base, text: "/test", event_id: "8", image_ref: reference });
+      } else {
+        await emit({ ...base, text: "/menu", event_id: "4" });
+        for (let i = 0; i < 2; i++) await emit({ ...base, text: "/menu export", event_id: "5" });
       }
-      const entry = current = { ref: randomUUID(), life: new AbortController(), until: performance.now() + 15000, spent: false };
-      call.once("cancelled", () => {
-        entry.life.abort();
-        if (current === entry) current = undefined;
-      });
-      call.write({ conversation: { scene: "PRIVATE", id: "300" }, event_id: "8", sender_id: "300",
-        text: "/test", connection_id: "session", image_ref: entry.ref, image_read: true });
+      if (!signal.aborted) await once(signal, "abort");
+      reference = "";
     },
-    Send(_call, done) { done(null, { status: "REJECTED" }); },
-    async ReadImage(call) {
-      const entry = current, q = call.request;
-      if (!entry || entry.spent || entry.until <= performance.now() || q.account?.platform !== "onebot_v11" ||
-          q.account.bot_id !== "100" || q.conversation?.scene !== "PRIVATE" || q.conversation.id !== "300" ||
-          q.conversation.topic_id || q.sender_id !== "300" || q.event_id !== "8" ||
-          q.connection_id !== "session" || q.image_ref !== entry.ref) {
-        call.emit("error", { code: status.PERMISSION_DENIED, details: "Image unavailable" });
-        return;
+    authorize(route, signal) {
+      return !signal.aborted && route.connection_id === "session" &&
+        route.conversation?.scene === "PRIVATE" && route.conversation.id === "300" &&
+        !route.conversation.topic_id && route.image_ref === reference && (!withImage || !!reference);
+    },
+    send(route, signal) {
+      if (signal.aborted) return { status: "REJECTED" };
+      if (withImage && route.image_ref === reference) return { status: "ACCEPTED", message_id: "125" };
+      if (!withImage && (route.plain_text === "fixture" || /^【(长列表示例|工具菜单)】/.test(route.plain_text))) {
+        return { status: "ACCEPTED", message_id: "123" };
       }
-      entry.spent = true;
+      return { status: "REJECTED" };
+    },
+    readImage: withImage ? (query, signal) => {
+      signal.throwIfAborted();
+      if (query.image_ref !== reference) throw new Error("Image unavailable");
+      return Buffer.concat(palette().source);
+    } : undefined,
+    sendMedia: withImage ? undefined : (_route, { header, data }, signal) => {
       try {
-        const timeout = AbortSignal.timeout(Math.max(0, Math.floor(entry.until - performance.now())));
-        await sendImageSource(call, Buffer.concat(palette().source), AbortSignal.any([timeout, lifetime.signal, entry.life.signal]));
-      } catch {
-        if (!call.cancelled) call.emit("error", { code: status.UNAVAILABLE, details: "Image unavailable" });
-      }
-    },
-  }, lifetime.signal);
-} else if (kind === "adapter") {
-  let mediaWatch: object | undefined;
-  await serveAdapter(socket, {
-    Watch(call) {
-      if (!mediaWatch && call.request.bot_id === "100" && call.request.platform === "onebot_v11") {
-        const enabled = call.metadata.get("bot567-watch").some(value =>
-          typeof value === "string" && value.split(",").some(feature => feature.trim() === "message.media_stream"));
-        if (enabled) {
-          mediaWatch = call;
-          call.once("cancelled", () => {
-            if (mediaWatch === call) mediaWatch = undefined;
-          });
-        }
-        call.write({
-          conversation: { scene: "PRIVATE", id: "300" },
-          event_id: "4", sender_id: "300", text: "/menu", connection_id: "session",
-          media_stream: enabled,
-        });
-        if (enabled) return;
-      }
-      call.end();
-    },
-    Send(call, done) {
-      const req = call.request;
-      if (req.account?.bot_id !== "100" || req.account.platform !== "onebot_v11" ||
-          req.connection_id !== "session" || req.conversation?.id !== "300" ||
-          req.conversation.scene !== "PRIVATE" || req.plain_text !== "fixture") {
-        done(null, { status: "REJECTED" });
-        return;
-      }
-      done(null, { status: "ACCEPTED", message_id: "123" });
-    },
-    async SendMedia(call, done) {
-      const watch = mediaWatch;
-      try {
-        const { data } = await receiveMedia(call, {
-          maxBytes: 8_000_000,
-          allowRoute: route => watch !== undefined && watch === mediaWatch &&
-            route.account?.platform === "onebot_v11" && route.account.bot_id === "100" &&
-            route.conversation?.scene === "PRIVATE" && route.conversation.id === "300" &&
-            !route.conversation.topic_id && route.connection_id === "session" && route.delivery_id === "fixture",
-          allowHeader: header => header.mime === "image/png" && header.name === "palette.png",
-        }, lifetime.signal);
-        if (watch === mediaWatch && validPng(data) && !call.cancelled && !lifetime.signal.aborted) {
-          done(null, { status: "ACCEPTED", message_id: "124", upload: "UPLOADED" });
-          return;
+        if (!signal.aborted && header.name === "palette.png" && header.mime === "image/png" && validPng(data)) {
+          return { status: "ACCEPTED", message_id: "124", upload: "UPLOADED" };
         }
       } catch {
-        // Malformed streams and invalid compressed data share the same receipt.
+        // Malformed compressed input is rejected before dispatch.
       }
-      if (!call.cancelled) done(null, { status: "REJECTED" });
+      return { status: "REJECTED" };
     },
   }, lifetime.signal);
 } else {

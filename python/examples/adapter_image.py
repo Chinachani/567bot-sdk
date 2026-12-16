@@ -22,7 +22,12 @@ def main(path):
 
     def authorize(route):
         return (route.connection_id == "session" and route.conversation == room
-                and route.image_ref == reference)
+                and route.image_ref == reference and bool(route.delivery_id))
+
+    def send(route, context):
+        if not context.is_active() or route.image_ref != reference:
+            return wire.Receipt(status=wire.Receipt.REJECTED)
+        return wire.Receipt(status=wire.Receipt.ACCEPTED, message_id="125")
 
     def read_image(request, context):
         if not context.is_active() or request.image_ref != reference:
@@ -31,8 +36,8 @@ def main(path):
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
         )
 
-    Adapter("onebot_v11", "100", watch=watch, authorize=authorize, read_image=read_image,
-            send=lambda *_: wire.Receipt(status=wire.Receipt.REJECTED)).serve(path)
+    Adapter("onebot_v11", "100", watch=watch, authorize=authorize,
+            read_image=read_image, send=send).serve(path)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import * as grpc from "@grpc/grpc-js";
 import { loadFileDescriptorSetFromBuffer } from "@grpc/proto-loader";
@@ -63,20 +64,32 @@ async function subscribe(adapter) {
   metadata.add("bot567-watch", "message.media_stream");
   const watch = adapter.Watch(route.account, metadata);
   watch.on("error", err => assert.equal(err.code, grpc.status.CANCELLED));
-  const [first] = await once(watch, "data");
-  assert.equal(first.media_stream, true);
+  const messages = watch.iterator({ destroyOnReturn: false });
+  assert.equal((await messages.next()).value.link, "LINK_ONLINE");
+  assert.equal((await messages.next()).value.media_stream, true);
+  await messages.return();
   return watch;
+}
+
+function sendText(adapter) {
+  return new Promise((resolve, reject) => adapter.Send({ ...route, plain_text: "fixture" },
+    (err, receipt) => err ? reject(err) : resolve(receipt)));
 }
 
 test("local worker negotiates media, keeps text delivery and accepts independent PNG encoders", { timeout: 15000 }, async t => {
   const [adapter, plugin] = await Promise.all([worker(t, "adapter", Adapter), worker(t, "plugin", Plugin)]);
-  const incoming = await Array.fromAsync(adapter.Watch(route.account));
-  assert.equal(incoming.length, 1);
-  assert.equal(incoming[0].media_stream, false);
+  const plain = adapter.Watch(route.account);
+  plain.on("error", err => assert.equal(err.code, grpc.status.CANCELLED));
+  const [first] = await once(plain, "data");
+  assert.equal(first.text, "/menu");
+  assert.equal(first.media_stream, false);
   assert.equal((await send(adapter, frames())).status, "REJECTED");
+  assert.equal((await sendText(adapter)).status, "ACCEPTED");
+  plain.cancel();
+  for (let i = 0; i < 40 && (await sendText(adapter)).status !== "REJECTED"; i++) await delay(10);
+  assert.equal((await sendText(adapter)).status, "REJECTED");
   const watch = await subscribe(adapter);
-  const text = await new Promise((resolve, reject) => adapter.Send({ ...route, plain_text: "fixture" },
-    (err, receipt) => err ? reject(err) : resolve(receipt)));
+  const text = await sendText(adapter);
   assert.equal(text.message_id, "123");
 
   const exported = await Array.fromAsync(plugin.HandleStream({
@@ -109,7 +122,7 @@ test("local worker rejects foreign routes, malformed PNG, unknown headers and in
   for (const change of [
     { account: { ...route.account, platform: "other" } }, { account: { ...route.account, bot_id: "101" } },
     { conversation: { ...route.conversation, scene: "GROUP" } }, { conversation: { ...route.conversation, id: "301" } },
-    { conversation: { ...route.conversation, topic_id: "17" } }, { delivery_id: "other" },
+    { conversation: { ...route.conversation, topic_id: "17" } }, { delivery_id: "invalid id" },
     { connection_id: "old" }, { plain_text: "fixture" }, { image_ref: "ref" },
   ]) invalid.push([{ route: { ...route, ...change } }, header, chunk, digest]);
   for (const input of invalid) {
@@ -131,4 +144,22 @@ test("local worker rejects foreign routes, malformed PNG, unknown headers and in
   assert.equal(truncated.status, "REJECTED");
   assert.equal((await send(adapter, frames())).status, "ACCEPTED");
   watch.cancel();
+});
+
+test("cancelling the subscription interrupts an unfinished client stream over the socket", { timeout: 10000 }, async t => {
+  const adapter = await worker(t, "adapter", Adapter);
+  const watch = await subscribe(adapter);
+  let stream;
+  const result = new Promise((resolve, reject) => {
+    stream = adapter.SendMedia({ deadline: Date.now() + 3000 }, (err, receipt) => err ? reject(err) : resolve(receipt));
+  });
+  stream.write({ route });
+  // A second RPC on the same channel confirms the server is busy with the first.
+  assert.equal((await send(adapter, frames())).status, "REJECTED");
+  watch.cancel();
+  assert.equal((await result).status, "REJECTED");
+  stream.end();
+  const fresh = await subscribe(adapter);
+  assert.equal((await send(adapter, frames())).status, "ACCEPTED");
+  fresh.cancel();
 });
