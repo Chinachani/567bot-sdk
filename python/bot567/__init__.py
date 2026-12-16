@@ -1,6 +1,7 @@
 """Local Python workers for trusted development plugins and adapters."""
 
 import hashlib
+import re
 from collections.abc import Callable, Sequence
 
 import grpc
@@ -24,9 +25,11 @@ def prefill(label: str, command: str) -> wire.Cell:
 
 
 def card(title: str, body: str = "", *, fields: Sequence[tuple[str, str]] = (),
-         collapsed: bool = False) -> wire.Block:
+         collapsed: bool = False, resource_key: str = "") -> wire.Block:
+    if resource_key and not re.fullmatch(r"[a-z][a-z0-9_.-]{0,63}", resource_key):
+        raise ValueError("Invalid card resource_key")
     return wire.Block(card=wire.Card(
-        title=title, body=body, collapsed=collapsed,
+        title=title, body=body, collapsed=collapsed, resource_key=resource_key,
         fields=[wire.Field(label=k, value=v) for k, v in fields],
     ))
 
@@ -47,9 +50,39 @@ def table(columns: Sequence[str], rows: Sequence[Sequence[str | wire.Cell]]) -> 
     return wire.Block(table=data)
 
 
-def buttons(*items: tuple[str, str]) -> wire.Block:
+_PROMPT_URL = re.compile(r"(//|www\.|(?:^|[^a-z0-9+.-])(?:https?|ftp|mailto|tel|data|javascript):)\S", re.I)
+_PROMPT_DOMAIN = re.compile(
+    r"(^|[^a-z0-9_-])[a-z0-9]([a-z0-9-]*[a-z0-9])?\.[a-z]{2,}($|[^a-z0-9_-])",
+    re.I | re.ASCII,
+)
+
+
+def button(label: str, handler: str, *, choice_group: int = 0,
+           style: wire.Button.Style = wire.Button.DEFAULT, visited_label: str = "",
+           confirm_prompt: str = "", confirm_text: str = "", cancel_text: str = "") -> wire.Button:
+    """Build a callback button. The client prompt does not authorize the action."""
+    if type(choice_group) is not int or not 0 <= choice_group <= 255:
+        raise ValueError("choice_group must be an integer from 0 to 255")
+    if style not in wire.Button.Style.values():
+        raise ValueError("Invalid button style")
+    if len(visited_label) > 10:
+        raise ValueError("visited_label exceeds 10 characters")
+    if not confirm_prompt and (confirm_text or cancel_text):
+        raise ValueError("confirm_text and cancel_text require confirm_prompt")
+    if len(confirm_prompt) > 40 or _PROMPT_URL.search(confirm_prompt) or _PROMPT_DOMAIN.search(confirm_prompt):
+        raise ValueError("confirm_prompt must be at most 40 characters without URLs or bare domains")
+    if len(confirm_text) > 4 or len(cancel_text) > 4:
+        raise ValueError("confirm_text and cancel_text must each be at most 4 characters")
+    return wire.Button(
+        label=label, handler=handler, choice_group=choice_group, style=style,
+        visited_label=visited_label, confirm_prompt=confirm_prompt,
+        confirm_text=confirm_text, cancel_text=cancel_text,
+    )
+
+
+def buttons(*items: tuple[str, str] | wire.Button) -> wire.Block:
     return wire.Block(buttons=wire.Buttons(items=[
-        wire.Button(label=label, handler=handler) for label, handler in items
+        item if isinstance(item, wire.Button) else button(*item) for item in items
     ]))
 
 

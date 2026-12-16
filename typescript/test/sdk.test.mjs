@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { loadFileDescriptorSetFromBuffer } from "@grpc/proto-loader";
 import { shutdown } from "../dist/shutdown.js";
 import {
-  buttons, card, heading, itemList, message, paragraph, prefill, quoteSource, servePlugin, table,
+  button, buttons, ButtonStyle, card, heading, itemList, message, paragraph, prefill, quoteSource, servePlugin, table,
 } from "@567bot/sdk";
 
 test("a quote requests only the original source", () => {
@@ -30,6 +32,73 @@ test("cards and list items keep order and drafts", () => {
   const list = itemList(["说明", prefill("示例", "/ask ")], true).item_list;
   assert.equal(list.ordered, true);
   assert.deepEqual(list.items, [{ text: "说明" }, { text: "示例", prefill: "/ask " }]);
+});
+
+test("card resources and mixed buttons survive a plugin reply round trip", () => {
+  const descriptor = readFileSync(new URL("../dist/runtime.bin", import.meta.url));
+  const schema = loadFileDescriptorSetFromBuffer(descriptor, { keepCase: true, enums: String, defaults: true });
+  const { Handle } = schema["bot567.v2.Plugin"];
+  const menu = message(
+    card("模板", "请选择", { resourceKey: "intro", fields: [["数量", "2"]], collapsed: true }),
+    buttons(["说明", "help"], button("简短", "short", {
+      choiceGroup: 1, style: ButtonStyle.PRIMARY, visitedLabel: "已选",
+      confirmPrompt: "选择简短模板？", confirmText: "选择", cancelText: "返回",
+    }), button("详细", "long", { choiceGroup: 1, style: "SECONDARY" })),
+  );
+  const [info, actions] = Handle.responseDeserialize(Handle.responseSerialize(menu)).blocks;
+  assert.deepEqual(info.card, {
+    title: "模板", body: "请选择", fields: [{ label: "数量", value: "2" }], collapsed: true, resource_key: "intro",
+  });
+  const [help, short, long] = actions.buttons.items;
+  assert.deepEqual(help, button("说明", "help"));
+  assert.equal(help.choice_group, 0);
+  assert.equal(help.style, "DEFAULT");
+  assert.deepEqual(short, {
+    label: "简短", handler: "short", choice_group: 1, style: "PRIMARY", visited_label: "已选",
+    confirm_prompt: "选择简短模板？", confirm_text: "选择", cancel_text: "返回",
+  });
+  assert.equal(long.choice_group, short.choice_group);
+  assert.equal(long.style, "SECONDARY");
+});
+
+test("custom labels require a prompt and bare domains are rejected without blocking decimals or punctuation", () => {
+  assert.deepEqual(button("更新", "update", { confirmText: "", cancelText: "" }), button("更新", "update"));
+  for (const options of [
+    { confirmText: "确定" }, { cancelText: "返回" }, { confirmPrompt: "", confirmText: "确定", cancelText: "取消" },
+  ]) {
+    assert.throws(() => button("更新", "update", options), /require confirmPrompt/);
+  }
+  for (const confirmPrompt of ["example.org", "打开Example.ORG？", "请访问（a-b.example.cn/path）。"]) {
+    assert.throws(() => button("更新", "update", { confirmPrompt }), /bare domains/);
+  }
+  for (const confirmPrompt of ["更新 metadata:v2？", "金额为3.14元，确认吗？", "已完成。继续吗？", "版本 v1.2.3（测试）……"]) {
+    assert.equal(button("更新", "update", { confirmPrompt }).confirm_prompt, confirmPrompt);
+  }
+});
+
+test("menu helpers check resource names, group numbers and Unicode character limits", () => {
+  assert.deepEqual(card("模板", "", { resourceKey: "" }).card, {
+    title: "模板", body: "", fields: [], collapsed: false,
+  });
+  const key = "a.-_" + "0".repeat(60);
+  assert.equal(card("模板", "", { resourceKey: key }).card.resource_key, key);
+  for (const resourceKey of ["Intro", "1a", "a/b", "a\n", "https://example.org", key + "a"]) {
+    assert.throws(() => card("模板", "", { resourceKey }), /resourceKey/);
+  }
+  const item = button("删除", "remove", {
+    choiceGroup: 255, style: "DANGER", visitedLabel: "选".repeat(10),
+    confirmPrompt: "😀".repeat(40), confirmText: "确认删除", cancelText: "暂不删除",
+  });
+  assert.equal(item.choice_group, 255);
+  assert.equal(item.confirm_prompt, "😀".repeat(40));
+  for (const options of [
+    { choiceGroup: -1 }, { choiceGroup: 256 }, { choiceGroup: 1.5 }, { style: "OTHER" },
+    { visitedLabel: "选".repeat(11) }, { confirmPrompt: "😀".repeat(41) },
+    { confirmPrompt: "打开 HTTPS://example.org？" }, { confirmPrompt: "联系 mailto:a@b.co" },
+    { confirmPrompt: "删除？", confirmText: "一二三四五" }, { confirmPrompt: "删除？", cancelText: "一二三四五" },
+  ]) {
+    assert.throws(() => button("删除", "remove", options));
+  }
 });
 
 test("reject unsafe socket paths before listening", async () => {

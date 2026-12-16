@@ -124,6 +124,73 @@ const menu = message(
 
 若依赖宿主自动分页，在同一能力列表加入 `message.pagination`。照常返回完整的 `message`，不要为翻页注册业务处理器。宿主先校验全部草稿和按钮，再按当前接入的容量拆分列表项和表格行。短消息没有翻页控件。已用的按钮不会因返回前一页而恢复。每块列表和表格最多 30 项或行，整份回复最多 32 个块、32768 字节。对于更大的数据集，用查询条件或业务游标限定返回范围。
 
+### 卡片预置素材与按钮选项
+
+使用预置素材时，在 `message.card` 之外声明 `message.card_resource.v1`。使用按钮分组、样式、点击后文案或确认弹窗时声明 `message.button_options.v1`。下面的示例同时使用两项能力，分别在 Python 的 `required_features`、Go 的 `RequiredFeatures` 或 TypeScript 的 `requiredFeatures` 中填写 `message.card`、`message.card_resource.v1` 和 `message.button_options.v1`，并注册 `help`、`short`、`long` 三个处理器。
+
+- `resource_key` 由宿主按机器人账号和插件查找预置素材。名称须匹配 `[a-z][a-z0-9_.-]{0,63}`，禁止传 URL 或文件 ID。留空或当前账号未配置该素材时，宿主发送普通卡片，标题和正文应能独立说明用途。
+- `choice_group` 默认为 `0`，每个按钮独立消费。`1..255` 是本次菜单内的组号。用户选中一个按钮后，宿主跨页消费整组。示例中的“简短”和“详细”只能选一个，“说明”独立可用。
+- `style` 支持 `DEFAULT`（默认）、`SECONDARY`、`DANGER` 和 `PRIMARY`。`visited_label` 是点击后的文案，最多 10 字。
+- QQ 确认弹窗（modal）的 `confirm_prompt` 最多 40 字，禁止包含 URL 或 `example.org` 这样的裸域名。只有设置了非空 `confirm_prompt`，才能自定义 `confirm_text` 或 `cancel_text`，两者各最多 4 字。弹窗仅供客户端展示，插件必须在处理回调时独立校验授权。
+
+Python 的 `buttons` 可以混用原有二元组和 `button()`。资源名或按钮选项校验失败时抛出 `ValueError`。
+
+```python
+from bot567 import button, buttons, card, message, wire
+
+menu = message(
+    card("选择模板", "请选择回复长度。", resource_key="intro"),
+    buttons(
+        ("说明", "help"),
+        button("简短", "short", choice_group=1, style=wire.Button.PRIMARY,
+               visited_label="已选", confirm_prompt="选择简短模板？",
+               confirm_text="选择", cancel_text="返回"),
+        button("详细", "long", choice_group=1, style=wire.Button.SECONDARY),
+    ),
+)
+```
+
+Go 的 `CardWithResource` 和 `ButtonWithOptions` 返回构造结果和 `error`。在 `OnEvent` 中使用以下写法，`bot` 为 SDK，`pb` 为 `github.com/Chinachani/567bot-protocol/bot567/v2`。
+
+```go
+info, err := bot.CardWithResource("选择模板", "请选择回复长度。", false, "intro")
+if err != nil {
+    return nil, err
+}
+short, err := bot.ButtonWithOptions("简短", "short", bot.ButtonOptions{
+    ChoiceGroup: 1, Style: pb.Button_PRIMARY, VisitedLabel: "已选",
+    ConfirmPrompt: "选择简短模板？", ConfirmText: "选择", CancelText: "返回",
+})
+if err != nil {
+    return nil, err
+}
+long, err := bot.ButtonWithOptions("详细", "long", bot.ButtonOptions{
+    ChoiceGroup: 1, Style: pb.Button_SECONDARY,
+})
+if err != nil {
+    return nil, err
+}
+return bot.Message(info, bot.Buttons(bot.Button("说明", "help"), short, long)), nil
+```
+
+TypeScript 的选项使用驼峰命名，生成的消息保留协议字段名。`buttons` 支持混用原有二元组和 `button()`，校验失败时抛出 `Error`。
+
+```ts
+import { button, buttons, ButtonStyle, card, message } from "@567bot/sdk";
+
+const menu = message(
+  card("选择模板", "请选择回复长度。", { resourceKey: "intro" }),
+  buttons(
+    ["说明", "help"],
+    button("简短", "short", {
+      choiceGroup: 1, style: ButtonStyle.PRIMARY, visitedLabel: "已选",
+      confirmPrompt: "选择简短模板？", confirmText: "选择", cancelText: "返回",
+    }),
+    button("详细", "long", { choiceGroup: 1, style: ButtonStyle.SECONDARY }),
+  ),
+);
+```
+
 ## 可选语言提示
 
 Python 和 TypeScript 读 `event.preferred_language`，Go 读 `event.GetPreferredLanguage()`。当前值可为 `zh-CN` 或 `en`。缺失、为空或无法识别时沿用插件默认语言。仅在确实依赖字段支持时声明 `event.language`，能力声明本身不授权。签名清单须申请 `preference.language.read`，经管理员批准和用户在本端私聊授权后才能收到提示。回调也按本次事件读取，不要以用户 ID 缓存或推断账号关系。

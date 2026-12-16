@@ -11,11 +11,13 @@ import type { AdapterHandlers } from "./generated/bot567/v2/Adapter.js";
 import type { PluginHandlers } from "./generated/bot567/v2/Plugin.js";
 import type { Event__Output as Event } from "./generated/bot567/v2/Event.js";
 import type { Block } from "./generated/bot567/v2/Block.js";
+import { _bot567_v2_Button_Style as ButtonStyle, type Button } from "./generated/bot567/v2/Button.js";
 import type { Message } from "./generated/bot567/v2/Message.js";
 import type { ReplyFrame } from "./generated/bot567/v2/ReplyFrame.js";
 import type { Cell } from "./generated/bot567/v2/Cell.js";
 
-export type { AdapterHandlers, Block, Cell, Event, Message };
+export type { AdapterHandlers, Block, Button, Cell, Event, Message };
+export { ButtonStyle };
 export type { MessageContext__Output as MessageContext } from "./generated/bot567/v2/MessageContext.js";
 export { receiveMedia, type MediaPolicy } from "./receive-media.js";
 export type { MediaHeader__Output as MediaHeader } from "./generated/bot567/v2/MediaHeader.js";
@@ -50,9 +52,15 @@ export function replyImage(event: Event): Message {
 export function card(title: string, body = "", options: {
   fields?: [label: string, value: string][];
   collapsed?: boolean;
+  resourceKey?: string;
 } = {}): Block {
+  const { resourceKey } = options;
+  if (resourceKey && !/^[a-z][a-z0-9_.-]{0,63}$/.test(resourceKey)) {
+    throw new Error("Invalid card resourceKey");
+  }
   const fields = (options.fields ?? []).map(([label, value]) => ({ label, value }));
-  return { card: { title, body, fields, collapsed: options.collapsed ?? false } };
+  const card = { title, body, fields, collapsed: options.collapsed ?? false };
+  return { card: resourceKey ? { ...card, resource_key: resourceKey } : card };
 }
 
 export function itemList(items: (string | Cell)[], ordered = false): Block {
@@ -71,8 +79,48 @@ export function table(columns: string[], rows: (string | Cell)[][]): Block {
   };
 }
 
-export function buttons(...items: [label: string, handler: string][]): Block {
-  return { buttons: { items: items.map(([label, handler]) => ({ label, handler })) } };
+export interface ButtonOptions {
+  choiceGroup?: number;
+  style?: keyof typeof ButtonStyle;
+  visitedLabel?: string;
+  confirmPrompt?: string;
+  confirmText?: string;
+  cancelText?: string;
+}
+
+const promptURL = /(\/\/|www\.|(?:^|[^a-z0-9+.-])(?:https?|ftp|mailto|tel|data|javascript):)\S/i;
+const promptDomain = /(^|[^a-z0-9_-])[a-z0-9]([a-z0-9-]*[a-z0-9])?\.[a-z]{2,}($|[^a-z0-9_-])/i;
+
+export function button(label: string, handler: string, options: ButtonOptions = {}): Button {
+  const {
+    choiceGroup = 0, style = ButtonStyle.DEFAULT, visitedLabel = "",
+    confirmPrompt = "", confirmText = "", cancelText = "",
+  } = options;
+  if (!Number.isInteger(choiceGroup) || choiceGroup < 0 || choiceGroup > 255) {
+    throw new Error("choiceGroup must be an integer from 0 to 255");
+  }
+  if (!Object.hasOwn(ButtonStyle, style)) throw new Error("Invalid button style");
+  if ([...visitedLabel].length > 10) throw new Error("visitedLabel exceeds 10 characters");
+  if (!confirmPrompt && (confirmText || cancelText)) {
+    throw new Error("confirmText and cancelText require confirmPrompt");
+  }
+  if ([...confirmPrompt].length > 40 || promptURL.test(confirmPrompt) || promptDomain.test(confirmPrompt)) {
+    throw new Error("confirmPrompt must be at most 40 characters without URLs or bare domains");
+  }
+  if ([...confirmText].length > 4 || [...cancelText].length > 4) {
+    throw new Error("confirmText and cancelText must each be at most 4 characters");
+  }
+  return {
+    label, handler, choice_group: choiceGroup, style, visited_label: visitedLabel,
+    confirm_prompt: confirmPrompt, confirm_text: confirmText, cancel_text: cancelText,
+  };
+}
+
+export function buttons(...items: ([label: string, handler: string] | Button)[]): Block {
+  const entries = items.map(item =>
+    Array.isArray(item) ? { label: item[0], handler: item[1] } : item
+  );
+  return { buttons: { items: entries } };
 }
 
 export interface Media {

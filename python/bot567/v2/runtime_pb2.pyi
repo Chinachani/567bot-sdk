@@ -204,16 +204,18 @@ class Block(_message.Message):
     def __init__(self, heading: _Optional[str] = ..., paragraph: _Optional[str] = ..., table: _Optional[_Union[Table, _Mapping]] = ..., buttons: _Optional[_Union[Buttons, _Mapping]] = ..., card: _Optional[_Union[Card, _Mapping]] = ..., item_list: _Optional[_Union[ItemList, _Mapping]] = ..., reply_image: _Optional[str] = ...) -> None: ...
 
 class Card(_message.Message):
-    __slots__ = ("title", "body", "fields", "collapsed")
+    __slots__ = ("title", "body", "fields", "collapsed", "resource_key")
     TITLE_FIELD_NUMBER: _ClassVar[int]
     BODY_FIELD_NUMBER: _ClassVar[int]
     FIELDS_FIELD_NUMBER: _ClassVar[int]
     COLLAPSED_FIELD_NUMBER: _ClassVar[int]
+    RESOURCE_KEY_FIELD_NUMBER: _ClassVar[int]
     title: str
     body: str
     fields: _containers.RepeatedCompositeFieldContainer[Field]
     collapsed: bool
-    def __init__(self, title: _Optional[str] = ..., body: _Optional[str] = ..., fields: _Optional[_Iterable[_Union[Field, _Mapping]]] = ..., collapsed: _Optional[bool] = ...) -> None: ...
+    resource_key: str
+    def __init__(self, title: _Optional[str] = ..., body: _Optional[str] = ..., fields: _Optional[_Iterable[_Union[Field, _Mapping]]] = ..., collapsed: _Optional[bool] = ..., resource_key: _Optional[str] = ...) -> None: ...
 
 class Field(_message.Message):
     __slots__ = ("label", "value")
@@ -260,12 +262,34 @@ class Buttons(_message.Message):
     def __init__(self, items: _Optional[_Iterable[_Union[Button, _Mapping]]] = ...) -> None: ...
 
 class Button(_message.Message):
-    __slots__ = ("label", "handler")
+    __slots__ = ("label", "handler", "choice_group", "style", "visited_label", "confirm_prompt", "confirm_text", "cancel_text")
+    class Style(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        DEFAULT: _ClassVar[Button.Style]
+        SECONDARY: _ClassVar[Button.Style]
+        DANGER: _ClassVar[Button.Style]
+        PRIMARY: _ClassVar[Button.Style]
+    DEFAULT: Button.Style
+    SECONDARY: Button.Style
+    DANGER: Button.Style
+    PRIMARY: Button.Style
     LABEL_FIELD_NUMBER: _ClassVar[int]
     HANDLER_FIELD_NUMBER: _ClassVar[int]
+    CHOICE_GROUP_FIELD_NUMBER: _ClassVar[int]
+    STYLE_FIELD_NUMBER: _ClassVar[int]
+    VISITED_LABEL_FIELD_NUMBER: _ClassVar[int]
+    CONFIRM_PROMPT_FIELD_NUMBER: _ClassVar[int]
+    CONFIRM_TEXT_FIELD_NUMBER: _ClassVar[int]
+    CANCEL_TEXT_FIELD_NUMBER: _ClassVar[int]
     label: str
     handler: str
-    def __init__(self, label: _Optional[str] = ..., handler: _Optional[str] = ...) -> None: ...
+    choice_group: int
+    style: Button.Style
+    visited_label: str
+    confirm_prompt: str
+    confirm_text: str
+    cancel_text: str
+    def __init__(self, label: _Optional[str] = ..., handler: _Optional[str] = ..., choice_group: _Optional[int] = ..., style: _Optional[_Union[Button.Style, str]] = ..., visited_label: _Optional[str] = ..., confirm_prompt: _Optional[str] = ..., confirm_text: _Optional[str] = ..., cancel_text: _Optional[str] = ...) -> None: ...
 
 class Incoming(_message.Message):
     __slots__ = ("conversation", "event_id", "sender_id", "reply_to", "text", "callback_token", "link", "connection_id", "image_ref", "media_stream", "message_context", "source_reference")
