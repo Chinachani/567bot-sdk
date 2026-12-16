@@ -2,8 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { shutdown } from "../dist/shutdown.js";
 import {
-  buttons, card, heading, itemList, message, paragraph, prefill, servePlugin, table,
+  buttons, card, heading, itemList, message, paragraph, prefill, quoteSource, servePlugin, table,
 } from "@567bot/sdk";
+
+test("a quote requests only the original source", () => {
+  const p = paragraph("ok");
+  assert.deepEqual(quoteSource(p), { blocks: [p], quote_source: true });
+  assert.equal(message(p).quote_source, undefined);
+});
 
 test("structured menu preserves drafts and literal text", () => {
   const menu = message(heading("标题"), paragraph("<b>untrusted</b>"),

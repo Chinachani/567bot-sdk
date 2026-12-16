@@ -66,7 +66,7 @@ class Conversation(_message.Message):
     def __init__(self, scene: _Optional[_Union[Scene, str]] = ..., id: _Optional[str] = ..., topic_id: _Optional[str] = ...) -> None: ...
 
 class Event(_message.Message):
-    __slots__ = ("account", "conversation", "event_id", "sender_id", "text", "handler", "preferred_language", "image_handle", "media_limits", "private_state")
+    __slots__ = ("account", "conversation", "event_id", "sender_id", "text", "handler", "preferred_language", "image_handle", "media_limits", "private_state", "message_context")
     ACCOUNT_FIELD_NUMBER: _ClassVar[int]
     CONVERSATION_FIELD_NUMBER: _ClassVar[int]
     EVENT_ID_FIELD_NUMBER: _ClassVar[int]
@@ -77,6 +77,7 @@ class Event(_message.Message):
     IMAGE_HANDLE_FIELD_NUMBER: _ClassVar[int]
     MEDIA_LIMITS_FIELD_NUMBER: _ClassVar[int]
     PRIVATE_STATE_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_CONTEXT_FIELD_NUMBER: _ClassVar[int]
     account: Account
     conversation: Conversation
     event_id: str
@@ -87,7 +88,50 @@ class Event(_message.Message):
     image_handle: str
     media_limits: _containers.RepeatedCompositeFieldContainer[MediaLimit]
     private_state: PrivateState
-    def __init__(self, account: _Optional[_Union[Account, _Mapping]] = ..., conversation: _Optional[_Union[Conversation, _Mapping]] = ..., event_id: _Optional[str] = ..., sender_id: _Optional[str] = ..., text: _Optional[str] = ..., handler: _Optional[str] = ..., preferred_language: _Optional[str] = ..., image_handle: _Optional[str] = ..., media_limits: _Optional[_Iterable[_Union[MediaLimit, _Mapping]]] = ..., private_state: _Optional[_Union[PrivateState, _Mapping]] = ...) -> None: ...
+    message_context: MessageContext
+    def __init__(self, account: _Optional[_Union[Account, _Mapping]] = ..., conversation: _Optional[_Union[Conversation, _Mapping]] = ..., event_id: _Optional[str] = ..., sender_id: _Optional[str] = ..., text: _Optional[str] = ..., handler: _Optional[str] = ..., preferred_language: _Optional[str] = ..., image_handle: _Optional[str] = ..., media_limits: _Optional[_Iterable[_Union[MediaLimit, _Mapping]]] = ..., private_state: _Optional[_Union[PrivateState, _Mapping]] = ..., message_context: _Optional[_Union[MessageContext, _Mapping]] = ...) -> None: ...
+
+class MessageContext(_message.Message):
+    __slots__ = ("sender_name", "member_nickname", "member_role", "has_avatar", "kind", "card_type", "mentions", "attachments")
+    SENDER_NAME_FIELD_NUMBER: _ClassVar[int]
+    MEMBER_NICKNAME_FIELD_NUMBER: _ClassVar[int]
+    MEMBER_ROLE_FIELD_NUMBER: _ClassVar[int]
+    HAS_AVATAR_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    CARD_TYPE_FIELD_NUMBER: _ClassVar[int]
+    MENTIONS_FIELD_NUMBER: _ClassVar[int]
+    ATTACHMENTS_FIELD_NUMBER: _ClassVar[int]
+    sender_name: str
+    member_nickname: str
+    member_role: str
+    has_avatar: bool
+    kind: str
+    card_type: str
+    mentions: _containers.RepeatedCompositeFieldContainer[Mention]
+    attachments: _containers.RepeatedCompositeFieldContainer[AttachmentInfo]
+    def __init__(self, sender_name: _Optional[str] = ..., member_nickname: _Optional[str] = ..., member_role: _Optional[str] = ..., has_avatar: _Optional[bool] = ..., kind: _Optional[str] = ..., card_type: _Optional[str] = ..., mentions: _Optional[_Iterable[_Union[Mention, _Mapping]]] = ..., attachments: _Optional[_Iterable[_Union[AttachmentInfo, _Mapping]]] = ...) -> None: ...
+
+class Mention(_message.Message):
+    __slots__ = ("member_id", "name", "member_nickname")
+    MEMBER_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    MEMBER_NICKNAME_FIELD_NUMBER: _ClassVar[int]
+    member_id: str
+    name: str
+    member_nickname: str
+    def __init__(self, member_id: _Optional[str] = ..., name: _Optional[str] = ..., member_nickname: _Optional[str] = ...) -> None: ...
+
+class AttachmentInfo(_message.Message):
+    __slots__ = ("content_type", "size", "width", "height")
+    CONTENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    SIZE_FIELD_NUMBER: _ClassVar[int]
+    WIDTH_FIELD_NUMBER: _ClassVar[int]
+    HEIGHT_FIELD_NUMBER: _ClassVar[int]
+    content_type: str
+    size: int
+    width: int
+    height: int
+    def __init__(self, content_type: _Optional[str] = ..., size: _Optional[int] = ..., width: _Optional[int] = ..., height: _Optional[int] = ...) -> None: ...
 
 class PrivateState(_message.Message):
     __slots__ = ("revision", "data")
@@ -130,14 +174,16 @@ class ReplyFrame(_message.Message):
     def __init__(self, message: _Optional[_Union[Message, _Mapping]] = ..., media: _Optional[_Union[MediaHeader, _Mapping]] = ..., chunk: _Optional[bytes] = ..., sha256: _Optional[bytes] = ..., route: _Optional[_Union[Delivery, _Mapping]] = ...) -> None: ...
 
 class Message(_message.Message):
-    __slots__ = ("blocks", "action_ttl_seconds", "private_update")
+    __slots__ = ("blocks", "action_ttl_seconds", "private_update", "quote_source")
     BLOCKS_FIELD_NUMBER: _ClassVar[int]
     ACTION_TTL_SECONDS_FIELD_NUMBER: _ClassVar[int]
     PRIVATE_UPDATE_FIELD_NUMBER: _ClassVar[int]
+    QUOTE_SOURCE_FIELD_NUMBER: _ClassVar[int]
     blocks: _containers.RepeatedCompositeFieldContainer[Block]
     action_ttl_seconds: int
     private_update: PrivateState
-    def __init__(self, blocks: _Optional[_Iterable[_Union[Block, _Mapping]]] = ..., action_ttl_seconds: _Optional[int] = ..., private_update: _Optional[_Union[PrivateState, _Mapping]] = ...) -> None: ...
+    quote_source: bool
+    def __init__(self, blocks: _Optional[_Iterable[_Union[Block, _Mapping]]] = ..., action_ttl_seconds: _Optional[int] = ..., private_update: _Optional[_Union[PrivateState, _Mapping]] = ..., quote_source: _Optional[bool] = ...) -> None: ...
 
 class Block(_message.Message):
     __slots__ = ("heading", "paragraph", "table", "buttons", "card", "item_list", "reply_image")
@@ -222,7 +268,7 @@ class Button(_message.Message):
     def __init__(self, label: _Optional[str] = ..., handler: _Optional[str] = ...) -> None: ...
 
 class Incoming(_message.Message):
-    __slots__ = ("conversation", "event_id", "sender_id", "reply_to", "text", "callback_token", "link", "connection_id", "image_ref", "media_stream")
+    __slots__ = ("conversation", "event_id", "sender_id", "reply_to", "text", "callback_token", "link", "connection_id", "image_ref", "media_stream", "message_context", "source_reference")
     CONVERSATION_FIELD_NUMBER: _ClassVar[int]
     EVENT_ID_FIELD_NUMBER: _ClassVar[int]
     SENDER_ID_FIELD_NUMBER: _ClassVar[int]
@@ -233,6 +279,8 @@ class Incoming(_message.Message):
     CONNECTION_ID_FIELD_NUMBER: _ClassVar[int]
     IMAGE_REF_FIELD_NUMBER: _ClassVar[int]
     MEDIA_STREAM_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_REFERENCE_FIELD_NUMBER: _ClassVar[int]
     conversation: Conversation
     event_id: str
     sender_id: str
@@ -243,7 +291,9 @@ class Incoming(_message.Message):
     connection_id: str
     image_ref: str
     media_stream: bool
-    def __init__(self, conversation: _Optional[_Union[Conversation, _Mapping]] = ..., event_id: _Optional[str] = ..., sender_id: _Optional[str] = ..., reply_to: _Optional[str] = ..., text: _Optional[str] = ..., callback_token: _Optional[str] = ..., link: _Optional[_Union[LinkState, str]] = ..., connection_id: _Optional[str] = ..., image_ref: _Optional[str] = ..., media_stream: _Optional[bool] = ...) -> None: ...
+    message_context: MessageContext
+    source_reference: str
+    def __init__(self, conversation: _Optional[_Union[Conversation, _Mapping]] = ..., event_id: _Optional[str] = ..., sender_id: _Optional[str] = ..., reply_to: _Optional[str] = ..., text: _Optional[str] = ..., callback_token: _Optional[str] = ..., link: _Optional[_Union[LinkState, str]] = ..., connection_id: _Optional[str] = ..., image_ref: _Optional[str] = ..., media_stream: _Optional[bool] = ..., message_context: _Optional[_Union[MessageContext, _Mapping]] = ..., source_reference: _Optional[str] = ...) -> None: ...
 
 class Delivery(_message.Message):
     __slots__ = ("account", "conversation", "delivery_id", "plain_text", "connection_id", "image_ref")

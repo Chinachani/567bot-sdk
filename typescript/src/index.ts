@@ -16,6 +16,7 @@ import type { ReplyFrame } from "./generated/bot567/v2/ReplyFrame.js";
 import type { Cell } from "./generated/bot567/v2/Cell.js";
 
 export type { AdapterHandlers, Block, Cell, Event, Message };
+export type { MessageContext__Output as MessageContext } from "./generated/bot567/v2/MessageContext.js";
 export { receiveMedia, type MediaPolicy } from "./receive-media.js";
 export type { MediaHeader__Output as MediaHeader } from "./generated/bot567/v2/MediaHeader.js";
 export type { Incoming } from "./generated/bot567/v2/Incoming.js";
@@ -32,6 +33,7 @@ export const heading = (text: string): Block => ({ heading: text });
 export const paragraph = (text: string): Block => ({ paragraph: text });
 export const prefill = (label: string, command: string): Cell => ({ text: label, prefill: command });
 export const message = (...blocks: Block[]): Message => ({ blocks });
+export const quoteSource = (...blocks: Block[]): Message => ({ blocks, quote_source: true });
 
 export function withPrivateState(event: Event, reply: Message, data: Uint8Array): Message {
   if (!event.private_state || reply.private_update || data.byteLength > 4096) {

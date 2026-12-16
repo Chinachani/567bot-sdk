@@ -128,6 +128,18 @@ const menu = message(
 
 Python 和 TypeScript 读 `event.preferred_language`，Go 读 `event.GetPreferredLanguage()`。当前值可为 `zh-CN` 或 `en`。缺失、为空或无法识别时沿用插件默认语言。仅在确实依赖字段支持时声明 `event.language`，能力声明本身不授权。签名清单须申请 `preference.language.read`，经管理员批准和用户在本端私聊授权后才能收到提示。回调也按本次事件读取，不要以用户 ID 缓存或推断账号关系。
 
+## 读取本次命令的展示信息与原生引用
+
+插件清单申请 `event.context.read`，握手声明 `event.context.v1`。管理员批准后，QQ 私聊和群里 @ 机器人的命令可以携带 `message_context`。在回调和其他平台上始终兼容其缺失。群名片 `member_nickname` 优先于 `sender_name`，都为空时可显示“你”。昵称、群角色、提及和附件摘要都不能用于鉴权。`mentions` 只列出明确单独提及的非机器人成员。宿主不会交付头像或附件地址、跨应用标识、引用正文和消息索引。
+
+| 语言 | 判断是否有上下文 | 请求引用当前指令 |
+| --- | --- | --- |
+| Python | `event.HasField("message_context")` | `message(paragraph("收到"), quote_source=True)` |
+| Go | `event.GetMessageContext() != nil` | `bot567.QuoteSource(bot567.Paragraph("收到"))` |
+| TypeScript | `event.message_context != null` | `quoteSource(paragraph("收到"))` |
+
+引用回复不需要读取上下文。依赖此能力时声明 `message.quote_source.v1`。QQ 仅在当前指令有可靠索引时引用，其他情况保留普通回复。请勿因没有引用样式重发消息。
+
 ## 回发本条指令附带的图片
 
 在握手中声明 `message.image_reply`，签名清单另行申请 `message.image.reply`。宿主只提供当次调用的随机句柄。先检查句柄是否为空，空时用普通文字说明用法。以下函数返回一条完整回复，禁止再包进 `message()` 或附加其他内容。

@@ -14,6 +14,13 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+func TestQuoteSource(t *testing.T) {
+	m := QuoteSource(Paragraph("收到"))
+	if !m.QuoteSource || m.Blocks[0].GetParagraph() != "收到" || Message(m.Blocks...).QuoteSource {
+		t.Fatal("wrong quote option")
+	}
+}
+
 func TestPluginSocket(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

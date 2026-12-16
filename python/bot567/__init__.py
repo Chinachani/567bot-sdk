@@ -53,8 +53,8 @@ def buttons(*items: tuple[str, str]) -> wire.Block:
     ]))
 
 
-def message(*blocks: wire.Block, action_ttl_seconds: int = 0) -> wire.Message:
-    return wire.Message(blocks=blocks, action_ttl_seconds=action_ttl_seconds)
+def message(*blocks: wire.Block, action_ttl_seconds: int = 0, quote_source: bool = False) -> wire.Message:
+    return wire.Message(blocks=blocks, action_ttl_seconds=action_ttl_seconds, quote_source=quote_source)
 
 
 def with_private_state(event: wire.Event, reply: wire.Message, data: bytes) -> wire.Message:

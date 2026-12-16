@@ -10,6 +10,12 @@ import (
 
 func Message(blocks ...*pb.Block) *pb.Message { return &pb.Message{Blocks: blocks} }
 
+// QuoteSource requests a quote of the invoking command, if the transport can
+// resolve it. The plugin never supplies a message identifier.
+func QuoteSource(blocks ...*pb.Block) *pb.Message {
+	return &pb.Message{Blocks: blocks, QuoteSource: true}
+}
+
 // WithPrivateState attaches a conditional replacement without changing a shared reply.
 func WithPrivateState(event *pb.Event, reply *pb.Message, data []byte) (*pb.Message, error) {
 	if event.GetPrivateState() == nil || reply == nil || reply.PrivateUpdate != nil || len(data) > 4096 {
