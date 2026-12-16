@@ -51,7 +51,39 @@ adapter.serve(path)
 
 ## Go
 
-在 `go/` 运行 `go test -race ./...`。用 `Plugin{ID, Commands, Handlers, OnEvent}` 注册事件处理器，`Serve(ctx, path)` 启动本地服务。适配器使用单独的 `ServeAdapter(ctx, path, server)`。进程退出前取消上下文。
+在 `go/` 运行 `go test -race ./...`。用 `Plugin{ID, Commands, Handlers, OnEvent}` 注册插件事件处理器，`Serve(ctx, path)` 启动本地服务。适配器使用单独的套接字。进程退出前取消上下文。
+
+### 单账号适配器
+
+在 `go/` 运行[离线示例](go/examples/adapter/main.go)。把路径替换为当前用户持有、权限为 0700 的目录下未占用的绝对路径。示例不会登录平台。
+
+```sh
+go run ./examples/adapter /absolute/private/adapter.sock
+```
+
+宿主订阅后会收到 `/menu` 和 `/menu export`，后者重复投递一次，用于验证去重。加 `-image` 启动独立的附图样例，需宿主协商 `message.image_reply` 和 `message.image_input.v1`。已有完整 `pb.AdapterServer` 实现可继续使用 `ServeAdapter(ctx, path, server)`。
+
+```go
+a, err := bot567.NewAdapter(bot567.AdapterConfig{
+    Platform: "onebot_v11", BotID: botID,
+    Watch: watch, Authorize: authorize, Send: send,
+    SendMedia: sendMedia, ReadImage: readImage,
+})
+if err != nil {
+    return err
+}
+return a.Serve(ctx, path)
+```
+
+| 回调 | 约定 |
+| --- | --- |
+| `Watch(ctx, emit)` | 每次通过登录验证后分配新的 `connection_id`，串行调用 `emit`，出错立即返回。断线时提交仅含 `LINK_OFFLINE` 的事件，即使宿主未订阅状态也要提交 |
+| `Authorize(ctx, route)` | 按实时连接、会话、话题及图片引用核对目标。允许多次调用，修改传入的副本不会改变发送目标。读取附图时 `delivery_id` 等于原事件编号 |
+| `Send(ctx, route)` | 通过原连接回复文字或回发原图。核对平台最终回执，结果未知时返回 `UNKNOWN` |
+| `SendMedia(ctx, route, media)` | 可省略。每账号同时接收一份 PNG、JPEG 或 MP4，单份最多 8,000,000 字节。SDK 在内存中完成分块、长度、摘要、正常结束和授权检查。平台回调负责验证文件内容，返回时 `media.Source` 关闭 |
+| `ReadImage(ctx, request)` | 可省略。只从原事件获取一张静态 PNG 或 JPEG，最多 4 MiB、250 万像素、单边 4096 像素。回调需在读取过程中就限制来源、大小和时间 |
+
+每个实例只允许一个活跃订阅。未协商图片时跳过整条带图指令。每张图使用独立随机引用，最多保留 256 条，有效期 15 秒。重复引用、同一会话的重复附图事件及超出上限的附图事件会被跳过。原图回发和读取各有一次机会，匹配成功后即消费，后续失败也不恢复。过期、断线或订阅结束后引用失效。传输层需响应 `ctx.Done()`，在实际发送前复核连接，避免将旧请求交给重连后的账号。
 
 ## TypeScript
 
@@ -89,7 +121,7 @@ await servePlugin(process.argv[2], {
 
 需要接收媒体时添加 `SendMedia`。先捕获本次已协商媒体的订阅，再使用 `receiveMedia(call, policy, signal)`。`policy.maxBytes` 是单份文件的内存上限，`allowHeader` 限制文件类型和大小，`allowRoute` 在读取内容前及流正常结束后检查同一订阅、账号、连接和目标。校验通过后返回 `{ route, header, data }`，`data` 为 `Buffer`。每个账号最多并行接收两份。仅在平台确认后返回 `ACCEPTED`，上传成功单独记为 `UPLOADED`。发送后超时或断线时保留未知结果。
 
-提供 `ReadImage` 时，参考[独立适配器示例](typescript/test/worker.ts)的 `image-adapter` 分支。先协商上述两项能力，核对 `ImageRequest` 的账号、连接、会话、发送人、事件和短期引用，单次认领后再读图。`sendImageSource(call, bytes, signal)` 负责检查大小和文件头、分块、计算摘要与结束流。适配器负责来源与授权，断线、过期、撤权或订阅取消都须中止 `signal`。Go 适配器可使用相同协议和 `stream.Send`。宿主负责最终解码。
+提供 `ReadImage` 时，参考[独立适配器示例](typescript/test/worker.ts)的 `image-adapter` 分支。先协商上述两项能力，核对 `ImageRequest` 的账号、连接、会话、发送人、事件和短期引用，单次认领后再读图。`sendImageSource(call, bytes, signal)` 负责检查大小和文件头、分块、计算摘要与结束流。适配器负责来源与授权，断线、过期、撤权或订阅取消都须中止 `signal`。宿主负责最终解码。
 
 ## 卡片与可选列表
 
