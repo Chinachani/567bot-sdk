@@ -41,8 +41,13 @@ adapter.serve(path)
 | `authorize(route)` | 检查当前连接、目标会话、话题及图片引用，明确返回 `True` 才放行。该检查会重复执行，不能消费引用或产生其他副作用 |
 | `send(route, context)` | 只通过对应连接发送文本或原会话的有效图片引用。使用图片前原子消费一次性引用。返回 `wire.Receipt` |
 | `send_media(route, media, context)` | 可省略。只在帧、长度、摘要、正常结束和路由复查通过后执行。`media.source` 已定位至开头，回调结束即关闭 |
+| `read_image(request, context)` | 可省略。返回单张静态 PNG 或 JPEG 的 `bytes`，上限 4 MiB、250 万像素、每边 4096 像素。按本次事件与原连接读取，遵守取消和截止时间 |
 
 服务仅允许一个活跃订阅。由 SDK 处理 `bot567-watch` 能力协商，未协商图片时跳过整个带图事件。当前 Python 接收入口采用 OneBot V11 的 PNG、JPEG、MP4 范围，最多 8,000,000 字节，每账号同时接收一份，超过 256 KiB 时使用临时文件。提供可写的私有临时目录。传输实现仍须核验平台限制、文件内容及发送时的连接，切勿在断线后改用新连接发送旧请求。
+
+参见[单张附图示例](python/examples/adapter_image.py)。同时协商 `message.image_reply` 和 `message.image_input.v1` 且提供 `read_image` 后，SDK 在每条文本事件通知宿主读取能力。每张图须有独立随机引用。SDK 在读图前后调用 `authorize`，其中 `delivery_id` 使用原事件编号，`image_ref` 为本次图片引用。只在 `read_image` 中读取内容，回调必须主动限制来源、时长与字节数。SDK 无法中断自行阻塞的同步 I/O。
+
+每账号同时读取一张，最多 256 条记录，引用有效期 15 秒。失败或撤销不会恢复已消费的读图权。自行管理原图回发的单次权限。连接代次变更或订阅结束后不得复用旧引用。只有受信任的适配器提供原图流，插件只会看到宿主重新编码的缩略图。
 
 ## Go
 
@@ -83,6 +88,8 @@ await servePlugin(process.argv[2], {
 适配器单独调用 `serveAdapter(path, { Watch, Send }, signal)`，自行校验平台账号、连接代次和目标。两种服务不能共享同一路径。见 [跨进程测试样例](typescript/test/worker.ts)。Node.js 直接执行该 `.ts` 样例需要支持类型擦除的运行时，已使用 24.19.0 验证。
 
 需要接收媒体时添加 `SendMedia`。先捕获本次已协商媒体的订阅，再使用 `receiveMedia(call, policy, signal)`。`policy.maxBytes` 是单份文件的内存上限，`allowHeader` 限制文件类型和大小，`allowRoute` 在读取内容前及流正常结束后检查同一订阅、账号、连接和目标。校验通过后返回 `{ route, header, data }`，`data` 为 `Buffer`。每个账号最多并行接收两份。仅在平台确认后返回 `ACCEPTED`，上传成功单独记为 `UPLOADED`。发送后超时或断线时保留未知结果。
+
+提供 `ReadImage` 时，参考[独立适配器示例](typescript/test/worker.ts)的 `image-adapter` 分支。先协商上述两项能力，核对 `ImageRequest` 的账号、连接、会话、发送人、事件和短期引用，单次认领后再读图。`sendImageSource(call, bytes, signal)` 负责检查大小和文件头、分块、计算摘要与结束流。适配器负责来源与授权，断线、过期、撤权或订阅取消都须中止 `signal`。Go 适配器可使用相同协议和 `stream.Send`。宿主负责最终解码。
 
 ## 卡片与可选列表
 

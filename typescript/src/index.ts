@@ -23,6 +23,7 @@ export type { MessageContext__Output as MessageContext } from "./generated/bot56
 export { receiveMedia, type MediaPolicy } from "./receive-media.js";
 export type { MediaHeader__Output as MediaHeader } from "./generated/bot567/v2/MediaHeader.js";
 export type { Incoming } from "./generated/bot567/v2/Incoming.js";
+export type { ImageRequest__Output as ImageRequest } from "./generated/bot567/v2/ImageRequest.js";
 export type { Receipt } from "./generated/bot567/v2/Receipt.js";
 export type { Delivery__Output as Delivery } from "./generated/bot567/v2/Delivery.js";
 
@@ -133,6 +134,38 @@ export interface Media {
 
 export function media(name: string, mime: string, data: Uint8Array): Media {
   return { name, mime, size: data.byteLength, source: [data] };
+}
+
+// Transport framing only. Claim a scoped reference before reading any bytes.
+// The adapter must abort signal on lost subscription, connection or authority.
+export async function sendImageSource(
+  call: Parameters<AdapterHandlers["ReadImage"]>[0], data: Uint8Array, signal: AbortSignal,
+): Promise<void> {
+  if (!data.length || data.length > 4 << 20 || call.cancelled) throw new Error("Image unavailable");
+  signal.throwIfAborted();
+  const bytes = Buffer.from(data);
+  const png = bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"));
+  const jpeg = bytes.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"));
+  if (!png && !jpeg) throw new Error("Unsupported image");
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const active = AbortSignal.any([signal, controller.signal]);
+  call.once("cancelled", cancel);
+  try {
+    const write = async (frame: ReplyFrame) => {
+      active.throwIfAborted();
+      if (!call.write(frame)) await once(call, "drain", { signal: active });
+    };
+    await write({ media: { name: png ? "input.png" : "input.jpg", mime: png ? "image/png" : "image/jpeg", size: bytes.length } });
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      await write({ chunk: bytes.subarray(offset, offset + chunkSize) });
+    }
+    await write({ sha256: createHash("sha256").update(bytes).digest() });
+    active.throwIfAborted();
+    call.end();
+  } finally {
+    call.off("cancelled", cancel);
+  }
 }
 
 async function sendFrames(call: grpc.ServerWritableStream<Event, ReplyFrame>, reply: Message | Media, signal: AbortSignal) {
@@ -303,7 +336,7 @@ export async function servePlugin(path: string, options: PluginOptions, signal: 
 }
 
 // Adapter implementations are separately trusted and receive no plugin RPCs.
-export async function serveAdapter(path: string, handlers: Pick<AdapterHandlers, "Watch" | "Send"> & Partial<Pick<AdapterHandlers, "SendMedia">>, signal: AbortSignal): Promise<void> {
+export async function serveAdapter(path: string, handlers: Pick<AdapterHandlers, "Watch" | "Send"> & Partial<Pick<AdapterHandlers, "SendMedia" | "ReadImage">>, signal: AbortSignal): Promise<void> {
   const server = localServer();
   const { SendMedia } = v2.Adapter.service;
   server.addService({

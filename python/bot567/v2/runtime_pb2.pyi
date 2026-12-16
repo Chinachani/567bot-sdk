@@ -301,8 +301,24 @@ class Button(_message.Message):
     cancel_text: str
     def __init__(self, label: _Optional[str] = ..., handler: _Optional[str] = ..., choice_group: _Optional[int] = ..., style: _Optional[_Union[Button.Style, str]] = ..., visited_label: _Optional[str] = ..., confirm_prompt: _Optional[str] = ..., confirm_text: _Optional[str] = ..., cancel_text: _Optional[str] = ...) -> None: ...
 
+class ImageRequest(_message.Message):
+    __slots__ = ("account", "conversation", "connection_id", "event_id", "sender_id", "image_ref")
+    ACCOUNT_FIELD_NUMBER: _ClassVar[int]
+    CONVERSATION_FIELD_NUMBER: _ClassVar[int]
+    CONNECTION_ID_FIELD_NUMBER: _ClassVar[int]
+    EVENT_ID_FIELD_NUMBER: _ClassVar[int]
+    SENDER_ID_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_REF_FIELD_NUMBER: _ClassVar[int]
+    account: Account
+    conversation: Conversation
+    connection_id: str
+    event_id: str
+    sender_id: str
+    image_ref: str
+    def __init__(self, account: _Optional[_Union[Account, _Mapping]] = ..., conversation: _Optional[_Union[Conversation, _Mapping]] = ..., connection_id: _Optional[str] = ..., event_id: _Optional[str] = ..., sender_id: _Optional[str] = ..., image_ref: _Optional[str] = ...) -> None: ...
+
 class Incoming(_message.Message):
-    __slots__ = ("conversation", "event_id", "sender_id", "reply_to", "text", "callback_token", "link", "connection_id", "image_ref", "media_stream", "message_context", "source_reference")
+    __slots__ = ("conversation", "event_id", "sender_id", "reply_to", "text", "callback_token", "link", "connection_id", "image_ref", "media_stream", "message_context", "source_reference", "image_read")
     CONVERSATION_FIELD_NUMBER: _ClassVar[int]
     EVENT_ID_FIELD_NUMBER: _ClassVar[int]
     SENDER_ID_FIELD_NUMBER: _ClassVar[int]
@@ -315,6 +331,7 @@ class Incoming(_message.Message):
     MEDIA_STREAM_FIELD_NUMBER: _ClassVar[int]
     MESSAGE_CONTEXT_FIELD_NUMBER: _ClassVar[int]
     SOURCE_REFERENCE_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_READ_FIELD_NUMBER: _ClassVar[int]
     conversation: Conversation
     event_id: str
     sender_id: str
@@ -327,7 +344,8 @@ class Incoming(_message.Message):
     media_stream: bool
     message_context: MessageContext
     source_reference: str
-    def __init__(self, conversation: _Optional[_Union[Conversation, _Mapping]] = ..., event_id: _Optional[str] = ..., sender_id: _Optional[str] = ..., reply_to: _Optional[str] = ..., text: _Optional[str] = ..., callback_token: _Optional[str] = ..., link: _Optional[_Union[LinkState, str]] = ..., connection_id: _Optional[str] = ..., image_ref: _Optional[str] = ..., media_stream: _Optional[bool] = ..., message_context: _Optional[_Union[MessageContext, _Mapping]] = ..., source_reference: _Optional[str] = ...) -> None: ...
+    image_read: bool
+    def __init__(self, conversation: _Optional[_Union[Conversation, _Mapping]] = ..., event_id: _Optional[str] = ..., sender_id: _Optional[str] = ..., reply_to: _Optional[str] = ..., text: _Optional[str] = ..., callback_token: _Optional[str] = ..., link: _Optional[_Union[LinkState, str]] = ..., connection_id: _Optional[str] = ..., image_ref: _Optional[str] = ..., media_stream: _Optional[bool] = ..., message_context: _Optional[_Union[MessageContext, _Mapping]] = ..., source_reference: _Optional[str] = ..., image_read: _Optional[bool] = ...) -> None: ...
 
 class Delivery(_message.Message):
     __slots__ = ("account", "conversation", "delivery_id", "plain_text", "connection_id", "image_ref")

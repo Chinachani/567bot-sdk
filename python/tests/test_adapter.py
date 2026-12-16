@@ -3,23 +3,29 @@ import hashlib
 import tempfile
 import threading
 import unittest
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import grpc
-
 from bot567 import Adapter, Plugin
 from bot567.v2 import runtime_pb2 as wire
-
+from bot567.v2 import runtime_pb2_grpc as rpc
 
 LINK = "account.link.v1"
 IMAGE = "message.image_reply"
+READ = "message.image_input.v1"
 MEDIA = "message.media_stream"
 ACCOUNT = wire.Account(platform="onebot_v11", bot_id="100")
 ROOM = wire.Conversation(scene=wire.GROUP, id="300", topic_id="17")
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+)
+JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwg"
+    "JC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAUABAREA/8QAFQABAQAAAAAAAAAAAAAAAAAA"
+    "AAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAA/AJ/AAAAAAAAAAAAAf//Z"
 )
 
 
@@ -59,6 +65,20 @@ def delivery(**changes):
     return wire.Delivery(**(fields | changes))
 
 
+def image_request(**changes):
+    fields = {"account": ACCOUNT, "conversation": ROOM, "connection_id": "session",
+              "event_id": "event", "sender_id": "200", "image_ref": "pic"}
+    return wire.ImageRequest(**(fields | changes))
+
+
+def png_chunk(kind, body):
+    return len(body).to_bytes(4, "big") + kind + body + zlib.crc32(kind + body).to_bytes(4, "big")
+
+
+def padded_png(size):
+    return PNG[:33] + png_chunk(b"paDd", bytes(size - len(PNG) - 12)) + PNG[33:]
+
+
 def frames(data=PNG, *, route=None, name="测试.png", mime="image/png"):
     yield wire.ReplyFrame(route=delivery() if route is None else route)
     yield wire.ReplyFrame(media=wire.MediaHeader(name=name, mime=mime, size=len(data)))
@@ -75,11 +95,12 @@ class AdapterTests(unittest.TestCase):
         self.send_media = Mock(return_value=wire.Receipt(
             status=wire.Receipt.ACCEPTED, message_id="124", upload=wire.Receipt.UPLOADED,
         ))
+        self.read_image = Mock(return_value=PNG)
         self.adapter = self.make_adapter(self.send_media)
 
-    def make_adapter(self, send_media, platform=ACCOUNT.platform, bot_id=ACCOUNT.bot_id):
+    def make_adapter(self, send_media, platform=ACCOUNT.platform, bot_id=ACCOUNT.bot_id, **options):
         return Adapter(platform, bot_id, watch=self.watch, authorize=self.authorize,
-                       send=self.send, send_media=send_media)
+                       send=self.send, send_media=send_media, **options)
 
     def subscribe(self, *features, events=None):
         self.watch.return_value = iter([incoming()] if events is None else events)
@@ -152,6 +173,292 @@ class AdapterTests(unittest.TestCase):
         request, context = delivery(image_ref="pic"), Context()
         self.assertEqual(self.adapter.Send(request, context), self.send.return_value)
         self.send.assert_called_once_with(request, context)
+
+    def image_watch(self, *events):
+        self.adapter = self.make_adapter(None, read_image=self.read_image)
+        return self.subscribe(IMAGE, READ, LINK, events=[incoming(image_ref="pic"), *events])
+
+    def test_read_requires_callback_and_both_watch_features(self):
+        with self.assertRaises(TypeError):
+            self.make_adapter(None, read_image=True)
+        event = incoming(image_ref="pic", image_read=True)
+        stream = self.subscribe(IMAGE, READ, events=[event])
+        self.assertFalse(self.first.image_read)
+        self.assertTrue(event.image_read)
+        self.assert_abort(grpc.StatusCode.UNIMPLEMENTED, next, self.adapter.ReadImage(image_request(), Context()))
+        stream.close()
+        self.adapter = self.make_adapter(None, read_image=self.read_image)
+        for features in ((), (READ,), (IMAGE,), (MEDIA, IMAGE)):
+            with self.subTest(features=features):
+                stream = self.subscribe(*features, events=[event, incoming(image_read=True)])
+                self.assertFalse(self.first.image_read)
+                self.assertEqual(self.first.image_ref, "pic" if IMAGE in features else "")
+                self.assert_abort(grpc.StatusCode.PERMISSION_DENIED, next,
+                                  self.adapter.ReadImage(image_request(), Context()))
+                stream.close()
+        callback = incoming(image_ref="pic", image_read=True)
+        callback.callback_token = "token"
+        stream = self.subscribe(IMAGE, READ, LINK, events=[
+            incoming(), callback, wire.Incoming(link=wire.LINK_ONLINE), incoming(text=" "),
+        ])
+        self.assertTrue(self.first.image_read)
+        self.assertFalse(self.first.media_stream)
+        self.assertTrue(all(not next(stream).image_read for _ in range(3)))
+        self.assert_abort(grpc.StatusCode.PERMISSION_DENIED, next, self.adapter.ReadImage(image_request(), Context()))
+        self.authorize.assert_not_called()
+        self.read_image.assert_not_called()
+
+    def test_read_binds_full_event_and_does_not_consume_echo(self):
+        self.image_watch()
+        self.assertTrue(self.first.image_read)
+        self.first.conversation.id = "changed"
+        for changes in (
+            {"account": wire.Account(platform="other", bot_id="100")},
+            {"account": wire.Account(platform=ACCOUNT.platform, bot_id="101")},
+            {"conversation": wire.Conversation(scene=wire.PRIVATE, id="300", topic_id="17")},
+            {"conversation": wire.Conversation(scene=wire.GROUP, id="other", topic_id="17")},
+            {"conversation": wire.Conversation(scene=wire.GROUP, id="300")},
+            {"sender_id": "201"}, {"event_id": "other"}, {"connection_id": "old"},
+            {"image_ref": "different"}, {"image_ref": ""},
+        ):
+            with self.subTest(changes=changes):
+                self.assert_abort(grpc.StatusCode.PERMISSION_DENIED, next,
+                                  self.adapter.ReadImage(image_request(**changes), Context()))
+        self.authorize.assert_not_called()
+        self.read_image.assert_not_called()
+        query, context = image_request(), Context()
+        duplicate = self.adapter.ReadImage(query, context)
+        self.assertEqual(list(self.adapter.ReadImage(query, context)), list(frames(name="input.png"))[1:])
+        self.read_image.assert_called_once_with(query, context)
+        self.assertIsNot(self.read_image.call_args.args[0], query)
+        self.assertEqual(self.authorize.call_count, 2)
+        self.authorize.assert_called_with(delivery(delivery_id="event", image_ref="pic"))
+        self.assert_abort(grpc.StatusCode.PERMISSION_DENIED, next, duplicate)
+        self.assertEqual(self.adapter.Send(delivery(image_ref="pic"), Context()), self.send.return_value)
+        self.read_image.assert_called_once()
+
+    def test_read_static_images_chunk_boundaries_and_limit(self):
+        split = PNG[:33] + png_chunk(b"IDAT", PNG[41:45]) + png_chunk(b"IDAT", PNG[45:-16]) + PNG[-12:]
+        for data, name, mime in [
+            (JPEG, "input.jpg", "image/jpeg"), (PNG, "input.png", "image/png"), (split, "input.png", "image/png"),
+            (padded_png(32768), "input.png", "image/png"), (padded_png(32769), "input.png", "image/png"),
+            (padded_png(4 << 20), "input.png", "image/png"),
+        ]:
+            with self.subTest(size=len(data)):
+                stream = self.image_watch()
+                self.read_image.return_value = data
+                response = list(self.adapter.ReadImage(image_request(), Context()))
+                self.assertEqual(response, list(frames(data, name=name, mime=mime))[1:])
+                stream.close()
+
+    def test_invalid_images_and_callback_errors_fail_before_header_and_spend_grant(self):
+        apng = PNG[:33] + png_chunk(b"acTL", b"\0\0\0\2\0\0\0\0") + PNG[33:]
+        broken = PNG[:33] + png_chunk(b"IDAT", b"bad") + PNG[-12:]
+        inflated = PNG[:33] + png_chunk(b"IDAT", zlib.compress(bytes(200_000))) + PNG[-12:]
+        huge = PNG[:8] + png_chunk(b"IHDR", b"\0\0\x08\0" * 2 + PNG[24:29]) + PNG[33:]
+        frame = JPEG.index(b"\xff\xc0")
+        wide = JPEG[:frame + 7] + b"\x10\x01" + JPEG[frame + 9:]
+        for index, result in enumerate((
+            None, bytearray(PNG), "private-detail", b"", b"GIF89a", b"\xff\xd8\xff\xd9", JPEG[:-1],
+            JPEG + JPEG, JPEG[:2] + b"\xff\xe2\0\6MPF\0" + JPEG[2:], PNG[:8] + PNG[-12:],
+            PNG[:-1], PNG + b"x", PNG[:40] + b"x" + PNG[41:], apng, broken, inflated, huge, wide,
+            padded_png((4 << 20) + 1),
+            OSError("private-detail"),
+        )):
+            with self.subTest(index=index):
+                stream = self.image_watch()
+                self.read_image.side_effect = [result]
+                self.assert_abort(grpc.StatusCode.UNAVAILABLE, next,
+                                  self.adapter.ReadImage(image_request(), Context()))
+                self.assert_abort(grpc.StatusCode.PERMISSION_DENIED, next,
+                                  self.adapter.ReadImage(image_request(), Context()))
+                stream.close()
+        self.assertEqual(self.read_image.call_count, index + 1)
+
+    def test_lazy_read_cannot_acquire_a_later_grant(self):
+        self.adapter = self.make_adapter(None, read_image=self.read_image)
+        early = self.adapter.ReadImage(image_request(), Context())
+        old = self.subscribe(IMAGE, READ, events=[incoming(image_ref="pic")])
+        self.assert_abort(grpc.StatusCode.PERMISSION_DENIED, next, early)
+        delayed = self.adapter.ReadImage(image_request(), Context())
+        old.close()
+        self.subscribe(IMAGE, READ, events=[incoming(image_ref="other", event_id="new")])
+        self.assert_abort(grpc.StatusCode.PERMISSION_DENIED, next, delayed)
+        self.assert_abort(grpc.StatusCode.PERMISSION_DENIED, next, self.adapter.ReadImage(image_request(), Context()))
+        cancelled = Context()
+        cancelled.cancel()
+        fresh = image_request(image_ref="other", event_id="new")
+        self.assert_abort(grpc.StatusCode.CANCELLED, next, self.adapter.ReadImage(fresh, cancelled))
+        self.authorize.assert_not_called()
+        self.read_image.assert_not_called()
+        self.assertEqual(len(list(self.adapter.ReadImage(fresh, Context()))), 3)
+
+    def test_read_replay_deadline_and_capacity(self):
+        with patch("bot567.adapter.time.monotonic", return_value=100) as clock:
+            events = [incoming(image_ref=f"pic{i}", event_id=f"e{i}") for i in range(257)]
+            stream = self.image_watch(incoming(image_ref="pic"), incoming(image_ref="new"), *events)
+            clock.return_value = 114.99
+            self.assertFalse(next(stream).image_read)
+            self.assertFalse(next(stream).image_read)
+            for _ in range(255):
+                self.assertTrue(next(stream).image_read)
+            self.assertFalse(next(stream).image_read)
+            self.assert_abort(grpc.StatusCode.PERMISSION_DENIED, next,
+                              self.adapter.ReadImage(image_request(image_ref="pic255", event_id="e255"), Context()))
+            clock.return_value = 115
+            self.assert_abort(grpc.StatusCode.PERMISSION_DENIED, next,
+                              self.adapter.ReadImage(image_request(), Context()))
+            self.read_image.assert_not_called()
+            self.assertTrue(next(stream).image_read)
+            self.assertEqual(len(list(self.adapter.ReadImage(image_request(image_ref="pic256", event_id="e256"),
+                                                             Context()))), 3)
+
+    def test_read_rechecks_policy_and_liveness_before_platform_call(self):
+        for mode in ("denied", "error", "rpc", "watch", "offline", "session", "resubscribe"):
+            with self.subTest(mode=mode):
+                stream = self.image_watch(wire.Incoming(link=wire.LINK_OFFLINE), incoming())
+                context = Context()
+
+                def authorize(route, mode=mode, context=context, stream=stream):
+                    if mode == "error":
+                        raise RuntimeError("private-detail")
+                    if mode == "rpc":
+                        context.cancel()
+                    if mode == "watch":
+                        self.subscription.cancel()
+                    if mode in ("offline", "session"):
+                        next(stream)
+                    if mode == "session":
+                        next(stream)
+                    if mode == "resubscribe":
+                        stream.close()
+                        self.subscribe(IMAGE, READ, events=[incoming(image_ref="pic")])
+                        self.assertFalse(self.first.image_read)
+                    return mode != "denied"
+
+                self.authorize.side_effect = authorize
+                code = {"error": grpc.StatusCode.INTERNAL, "rpc": grpc.StatusCode.CANCELLED}
+                self.assert_abort(code.get(mode, grpc.StatusCode.PERMISSION_DENIED), next,
+                                  self.adapter.ReadImage(image_request(), context))
+                self.read_image.assert_not_called()
+                stream.close()
+
+    def test_read_rechecks_fetch_and_every_frame_including_eof(self):
+        for mode in ("revoke", "cancel", "expired", "disconnect", "resubscribe", "digest", "eof"):
+            with self.subTest(mode=mode), patch("bot567.adapter.time.monotonic", return_value=10) as clock:
+                stream = self.image_watch(incoming(connection_id="new"))
+                context = Context()
+
+                def fetch(request, ctx, mode=mode, clock=clock):
+                    request.Clear()
+                    if mode == "cancel":
+                        ctx.cancel()
+                    if mode == "expired":
+                        clock.return_value = 25
+                    if mode == "revoke":
+                        self.authorize.return_value = False
+                    return PNG
+
+                self.authorize.return_value = True
+                self.read_image.side_effect = fetch
+                response = self.adapter.ReadImage(image_request(), context)
+                if mode in ("disconnect", "resubscribe", "digest", "eof"):
+                    self.assertTrue(next(response).HasField("media"))
+                    if mode == "disconnect":
+                        next(stream)
+                    elif mode == "resubscribe":
+                        stream.close()
+                        self.subscribe(IMAGE, READ)
+                    else:
+                        self.assertEqual(next(response).chunk, PNG)
+                        if mode == "eof":
+                            self.assertTrue(next(response).HasField("sha256"))
+                        context.cancel()
+                cancelled = mode in ("cancel", "digest", "eof")
+                code = grpc.StatusCode.CANCELLED if cancelled else grpc.StatusCode.PERMISSION_DENIED
+                self.assert_abort(code, next, response)
+                self.assert_abort(grpc.StatusCode.PERMISSION_DENIED, next,
+                                  self.adapter.ReadImage(image_request(), Context()))
+                stream.close()
+
+    def test_only_one_read_until_stream_closed_and_busy_grant_is_reusable(self):
+        stream = self.image_watch(incoming(image_ref="other", event_id="other"))
+        next(stream)
+        started, finish = threading.Event(), threading.Event()
+
+        def fetch(request, context):
+            started.set()
+            if not finish.wait(5):
+                raise TimeoutError
+            return PNG
+
+        self.read_image.side_effect = fetch
+        first = self.adapter.ReadImage(image_request(), Context())
+        other = image_request(image_ref="other", event_id="other")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(next, first)
+            try:
+                self.assertTrue(started.wait(2))
+                self.assert_abort(grpc.StatusCode.RESOURCE_EXHAUSTED, next, self.adapter.ReadImage(other, Context()))
+            finally:
+                finish.set()
+            self.assertTrue(future.result(timeout=2).HasField("media"))
+        self.assert_abort(grpc.StatusCode.RESOURCE_EXHAUSTED, next, self.adapter.ReadImage(other, Context()))
+        first.close()
+        self.assertEqual(len(list(self.adapter.ReadImage(other, Context()))), 3)
+        self.assertEqual(self.read_image.call_count, 2)
+
+    def test_read_over_private_grpc_socket(self):
+        stopped = threading.Event()
+        reading, cancelled = threading.Event(), threading.Event()
+
+        def watch(context):
+            context.add_callback(stopped.set)
+            yield incoming(image_ref="pic")
+            yield incoming(image_ref="second", event_id="next")
+            stopped.wait(5)
+
+        def fetch(request, context):
+            if request.image_ref == "second":
+                context.add_callback(cancelled.set)
+                reading.set()
+                cancelled.wait(3)
+            return data
+
+        self.watch.side_effect = watch
+        adapter = self.make_adapter(None, read_image=self.read_image)
+        data = padded_png(65537)
+        self.read_image.side_effect = fetch
+        with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(max_workers=3) as pool:
+            address = f"unix://{directory}/adapter.sock"
+            server = grpc.server(pool)
+            rpc.add_AdapterServicer_to_server(adapter, server)
+            local = grpc.LocalConnectionType.UDS
+            server.add_secure_port(address, grpc.local_server_credentials(local))
+            server.start()
+            try:
+                with grpc.secure_channel(address, grpc.local_channel_credentials(local)) as channel:
+                    client = rpc.AdapterStub(channel)
+                    metadata = (("bot567-watch", IMAGE), ("bot567-watch", READ))
+                    stream = client.Watch(ACCOUNT, metadata=metadata, timeout=5)
+                    self.assertTrue(next(stream).image_read)
+                    actual = list(client.ReadImage(image_request(), timeout=3))
+                    self.assertEqual(actual, list(frames(data, name="input.png"))[1:])
+                    with self.assertRaises(grpc.RpcError) as caught:
+                        list(client.ReadImage(image_request(), timeout=3))
+                    self.assertEqual(caught.exception.code(), grpc.StatusCode.PERMISSION_DENIED)
+                    self.assertTrue(next(stream).image_read)
+                    query = image_request(image_ref="second", event_id="next")
+                    call = client.ReadImage(query, timeout=3)
+                    self.assertTrue(reading.wait(2))
+                    call.cancel()
+                    self.assertTrue(cancelled.wait(2))
+                    stream.cancel()
+                    self.assertTrue(stopped.wait(2))
+            finally:
+                stopped.set()
+                server.stop(0).wait(3)
+        self.assertEqual(self.read_image.call_count, 2)
 
     def test_invalid_incoming_aborts_and_releases_subscription(self):
         for event in [wire.Incoming(link=wire.LINK_UNSPECIFIED),

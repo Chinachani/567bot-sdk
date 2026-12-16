@@ -1,7 +1,9 @@
 // Executed as a separate process by the host interoperability tests.
 import {
-  buttons, card, heading, itemList, message, paragraph, prefill, receiveMedia, replyImage, serveAdapter, servePlugin, table, media, withPrivateState,
+  buttons, card, heading, itemList, message, paragraph, prefill, receiveMedia, replyImage, sendImageSource, serveAdapter, servePlugin, table, media, withPrivateState,
 } from "@567bot/sdk";
+import { randomUUID } from "node:crypto";
+import { status } from "@grpc/grpc-js";
 import { crc32, deflateSync, inflateSync } from "node:zlib";
 
 const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
@@ -87,7 +89,44 @@ process.once("SIGINT", () => lifetime.abort());
 const [, , socket, kind] = process.argv;
 if (!socket) throw new Error("Missing socket");
 
-if (kind === "adapter") {
+if (kind === "image-adapter") {
+  let current: { ref: string; life: AbortController; until: number; spent: boolean } | undefined;
+  await serveAdapter(socket, {
+    Watch(call) {
+      const features = call.metadata.get("bot567-watch").flatMap(v => v.toString().split(",").map(s => s.trim()));
+      if (current || call.request.bot_id !== "100" || call.request.platform !== "onebot_v11" ||
+          !features.includes("message.image_reply") || !features.includes("message.image_input.v1")) {
+        call.end();
+        return;
+      }
+      const entry = current = { ref: randomUUID(), life: new AbortController(), until: performance.now() + 15000, spent: false };
+      call.once("cancelled", () => {
+        entry.life.abort();
+        if (current === entry) current = undefined;
+      });
+      call.write({ conversation: { scene: "PRIVATE", id: "300" }, event_id: "8", sender_id: "300",
+        text: "/test", connection_id: "session", image_ref: entry.ref, image_read: true });
+    },
+    Send(_call, done) { done(null, { status: "REJECTED" }); },
+    async ReadImage(call) {
+      const entry = current, q = call.request;
+      if (!entry || entry.spent || entry.until <= performance.now() || q.account?.platform !== "onebot_v11" ||
+          q.account.bot_id !== "100" || q.conversation?.scene !== "PRIVATE" || q.conversation.id !== "300" ||
+          q.conversation.topic_id || q.sender_id !== "300" || q.event_id !== "8" ||
+          q.connection_id !== "session" || q.image_ref !== entry.ref) {
+        call.emit("error", { code: status.PERMISSION_DENIED, details: "Image unavailable" });
+        return;
+      }
+      entry.spent = true;
+      try {
+        const timeout = AbortSignal.timeout(Math.max(0, Math.floor(entry.until - performance.now())));
+        await sendImageSource(call, Buffer.concat(palette().source), AbortSignal.any([timeout, lifetime.signal, entry.life.signal]));
+      } catch {
+        if (!call.cancelled) call.emit("error", { code: status.UNAVAILABLE, details: "Image unavailable" });
+      }
+    },
+  }, lifetime.signal);
+} else if (kind === "adapter") {
   let mediaWatch: object | undefined;
   await serveAdapter(socket, {
     Watch(call) {

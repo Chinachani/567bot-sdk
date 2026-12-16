@@ -217,6 +217,11 @@ class AdapterStub:
                 request_serializer=bot567_dot_v2_dot_runtime__pb2.ReplyFrame.SerializeToString,
                 response_deserializer=bot567_dot_v2_dot_runtime__pb2.Receipt.FromString,
                 _registered_method=True)
+        self.ReadImage = channel.unary_stream(
+                '/bot567.v2.Adapter/ReadImage',
+                request_serializer=bot567_dot_v2_dot_runtime__pb2.ImageRequest.SerializeToString,
+                response_deserializer=bot567_dot_v2_dot_runtime__pb2.ReplyFrame.FromString,
+                _registered_method=True)
 
 
 class AdapterServicer:
@@ -243,6 +248,13 @@ class AdapterServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ReadImage(self, request, context):
+        """Negotiated per Watch. Only the host can spend this event's read right.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AdapterServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -260,6 +272,11 @@ def add_AdapterServicer_to_server(servicer, server):
                     servicer.SendMedia,
                     request_deserializer=bot567_dot_v2_dot_runtime__pb2.ReplyFrame.FromString,
                     response_serializer=bot567_dot_v2_dot_runtime__pb2.Receipt.SerializeToString,
+            ),
+            'ReadImage': grpc.unary_stream_rpc_method_handler(
+                    servicer.ReadImage,
+                    request_deserializer=bot567_dot_v2_dot_runtime__pb2.ImageRequest.FromString,
+                    response_serializer=bot567_dot_v2_dot_runtime__pb2.ReplyFrame.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -346,6 +363,33 @@ class Adapter:
             '/bot567.v2.Adapter/SendMedia',
             bot567_dot_v2_dot_runtime__pb2.ReplyFrame.SerializeToString,
             bot567_dot_v2_dot_runtime__pb2.Receipt.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReadImage(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/bot567.v2.Adapter/ReadImage',
+            bot567_dot_v2_dot_runtime__pb2.ImageRequest.SerializeToString,
+            bot567_dot_v2_dot_runtime__pb2.ReplyFrame.FromString,
             options,
             channel_credentials,
             insecure,
