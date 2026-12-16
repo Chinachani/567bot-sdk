@@ -98,6 +98,57 @@ func TestStructuredMenu(t *testing.T) {
 	}
 }
 
+func TestCellActionsAndDrafts(t *testing.T) {
+	refresh, err := Action("刷新", "/menu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := Action("预览", "/menu preview", ActionOptions{SeparateReply: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask, err := Action("提问", "/menu ask", ActionOptions{Prompt: "请回复问题"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := proto.Marshal(Message(
+		ItemList(false, refresh, Prefill("草稿", "/menu ask ")),
+		Table([]string{"预览", "提问"}, Row(preview, ask)),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var menu pb.Message
+	if err := proto.Unmarshal(data, &menu); err != nil {
+		t.Fatal(err)
+	}
+	wantChoices := &pb.ItemList{Items: []*pb.Cell{
+		{Text: "刷新", Action: &pb.CellAction{Command: "/menu"}},
+		{Text: "草稿", Prefill: "/menu ask "},
+	}}
+	wantRow := &pb.Row{Cells: []*pb.Cell{
+		{Text: "预览", Action: &pb.CellAction{Command: "/menu preview", SeparateReply: true}},
+		{Text: "提问", Action: &pb.CellAction{Command: "/menu ask", Prompt: "请回复问题"}},
+	}}
+	if !proto.Equal(menu.Blocks[0].GetItemList(), wantChoices) || !proto.Equal(menu.Blocks[1].GetTable().Rows[0], wantRow) {
+		t.Fatalf("unexpected actions or drafts: %v", &menu)
+	}
+}
+
+func TestInvalidCellActions(t *testing.T) {
+	for _, command := range []string{"", "/menu ", "/menu ask\t"} {
+		if _, err := Action("操作", command); err == nil {
+			t.Errorf("accepted command %q", command)
+		}
+	}
+	if _, err := Action("提问", "/menu ask", ActionOptions{Prompt: "请回复问题", SeparateReply: true}); err == nil {
+		t.Error("accepted separate reply with prompt")
+	}
+	if _, err := Action("操作", "/menu", ActionOptions{}, ActionOptions{}); err == nil {
+		t.Error("accepted multiple sets of options")
+	}
+}
+
 func TestMenuOptions(t *testing.T) {
 	p := Plugin{RequiredFeatures: []string{"message.card", "message.card_resource.v1", "message.button_options.v1"}}
 	for i := range p.RequiredFeatures {

@@ -258,12 +258,24 @@ class Row(_message.Message):
     def __init__(self, cells: _Optional[_Iterable[_Union[Cell, _Mapping]]] = ...) -> None: ...
 
 class Cell(_message.Message):
-    __slots__ = ("text", "prefill")
+    __slots__ = ("text", "prefill", "action")
     TEXT_FIELD_NUMBER: _ClassVar[int]
     PREFILL_FIELD_NUMBER: _ClassVar[int]
+    ACTION_FIELD_NUMBER: _ClassVar[int]
     text: str
     prefill: str
-    def __init__(self, text: _Optional[str] = ..., prefill: _Optional[str] = ...) -> None: ...
+    action: CellAction
+    def __init__(self, text: _Optional[str] = ..., prefill: _Optional[str] = ..., action: _Optional[_Union[CellAction, _Mapping]] = ...) -> None: ...
+
+class CellAction(_message.Message):
+    __slots__ = ("command", "prompt", "separate_reply")
+    COMMAND_FIELD_NUMBER: _ClassVar[int]
+    PROMPT_FIELD_NUMBER: _ClassVar[int]
+    SEPARATE_REPLY_FIELD_NUMBER: _ClassVar[int]
+    command: str
+    prompt: str
+    separate_reply: bool
+    def __init__(self, command: _Optional[str] = ..., prompt: _Optional[str] = ..., separate_reply: _Optional[bool] = ...) -> None: ...
 
 class Buttons(_message.Message):
     __slots__ = ("items",)

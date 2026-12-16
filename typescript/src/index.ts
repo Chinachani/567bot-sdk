@@ -19,6 +19,7 @@ import type { ReplyFrame } from "./generated/bot567/v2/ReplyFrame.js";
 import type { Cell } from "./generated/bot567/v2/Cell.js";
 
 export type { AccountAdapterOptions, AdapterHandlers, Block, Button, Cell, Event, Message };
+export type { CellAction } from "./generated/bot567/v2/CellAction.js";
 export { ButtonStyle };
 export { readImageInput, type ImageInput } from "./image-input.js";
 export type { MessageContext__Output as MessageContext } from "./generated/bot567/v2/MessageContext.js";
@@ -40,6 +41,23 @@ export const paragraph = (text: string): Block => ({ paragraph: text });
 export const prefill = (label: string, command: string): Cell => ({ text: label, prefill: command });
 export const message = (...blocks: Block[]): Message => ({ blocks });
 export const quoteSource = (...blocks: Block[]): Message => ({ blocks, quote_source: true });
+
+export interface ActionOptions {
+  prompt?: string;
+  separateReply?: boolean;
+}
+
+/** Request a sender-bound plugin command, optionally after one quoted reply. */
+export function action(label: string, command: string, options: ActionOptions = {}): Cell {
+  const { prompt = "", separateReply = false } = options;
+  if (!command || command !== command.trimEnd()) {
+    throw new Error("Action command must be nonempty without trailing whitespace");
+  }
+  if (prompt && separateReply) {
+    throw new Error("prompt and separateReply are mutually exclusive");
+  }
+  return { text: label, action: { command, prompt, separate_reply: separateReply } };
+}
 
 export function withPrivateState(event: Event, reply: Message, data: Uint8Array): Message {
   if (!event.private_state || reply.private_update || data.byteLength > 4096) {

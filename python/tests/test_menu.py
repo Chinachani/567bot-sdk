@@ -1,9 +1,36 @@
 import unittest
 
-from bot567 import button, buttons, card, message, wire
+from bot567 import action, button, buttons, card, item_list, message, prefill, table, wire
 
 
 class MenuTests(unittest.TestCase):
+    def test_cell_actions_and_drafts_round_trip(self):
+        menu = message(
+            item_list([action("刷新", "/menu"), prefill("草稿", "/menu ask ")]),
+            table(["预览", "提问"], [[
+                action("预览", "/menu preview", separate_reply=True),
+                action("提问", "/menu ask", prompt="请回复问题"),
+            ]]),
+        )
+        choices, operations = wire.Message.FromString(menu.SerializeToString()).blocks
+        refresh, draft = choices.item_list.items
+        preview, ask = operations.table.rows[0].cells
+        self.assertEqual(refresh, wire.Cell(text="刷新", action=wire.CellAction(command="/menu")))
+        self.assertEqual(draft, wire.Cell(text="草稿", prefill="/menu ask "))
+        self.assertEqual(preview, wire.Cell(text="预览", action=wire.CellAction(
+            command="/menu preview", separate_reply=True,
+        )))
+        self.assertEqual(ask, wire.Cell(text="提问", action=wire.CellAction(
+            command="/menu ask", prompt="请回复问题",
+        )))
+
+    def test_invalid_cell_actions(self):
+        for command in ("", "/menu ", "/menu ask\t"):
+            with self.subTest(command=command), self.assertRaisesRegex(ValueError, "command"):
+                action("操作", command)
+        with self.assertRaisesRegex(ValueError, "separate_reply"):
+            action("提问", "/menu ask", prompt="请回复问题", separate_reply=True)
+
     def test_resource_and_mixed_buttons_round_trip(self):
         menu = message(
             card("模板", "请选择", resource_key="intro", fields=[("数量", "2")], collapsed=True),

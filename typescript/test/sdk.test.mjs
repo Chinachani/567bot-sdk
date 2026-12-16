@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { loadFileDescriptorSetFromBuffer } from "@grpc/proto-loader";
 import { shutdown } from "../dist/shutdown.js";
 import {
-  button, buttons, ButtonStyle, card, heading, itemList, message, paragraph, prefill, quoteSource, servePlugin, table,
+  action, button, buttons, ButtonStyle, card, heading, itemList, message, paragraph, prefill, quoteSource, servePlugin, table,
 } from "@567bot/sdk";
 
 test("a quote requests only the original source", () => {
@@ -34,10 +34,40 @@ test("cards and list items keep order and drafts", () => {
   assert.deepEqual(list.items, [{ text: "说明" }, { text: "示例", prefill: "/ask " }]);
 });
 
-test("card resources and mixed buttons survive a plugin reply round trip", () => {
+function roundTrip(menu) {
   const descriptor = readFileSync(new URL("../dist/runtime.bin", import.meta.url));
   const schema = loadFileDescriptorSetFromBuffer(descriptor, { keepCase: true, enums: String, defaults: true });
   const { Handle } = schema["bot567.v2.Plugin"];
+  return Handle.responseDeserialize(Handle.responseSerialize(menu));
+}
+
+test("cell actions and drafts survive a plugin reply round trip", () => {
+  const menu = message(
+    itemList([action("刷新", "/menu"), prefill("草稿", "/menu ask ")]),
+    table(["预览", "提问"], [[
+      action("预览", "/menu preview", { separateReply: true }),
+      action("提问", "/menu ask", { prompt: "请回复问题" }),
+    ]]),
+  );
+  const [choices, operations] = roundTrip(menu).blocks;
+  assert.deepEqual(choices.item_list.items, [
+    { text: "刷新", prefill: "", action: { command: "/menu", prompt: "", separate_reply: false } },
+    { text: "草稿", prefill: "/menu ask ", action: null },
+  ]);
+  assert.deepEqual(operations.table.rows[0].cells, [
+    { text: "预览", prefill: "", action: { command: "/menu preview", prompt: "", separate_reply: true } },
+    { text: "提问", prefill: "", action: { command: "/menu ask", prompt: "请回复问题", separate_reply: false } },
+  ]);
+});
+
+test("cell actions reject invalid commands and separate replies with prompts", () => {
+  for (const command of ["", "/menu ", "/menu ask\t"]) {
+    assert.throws(() => action("操作", command), /command/);
+  }
+  assert.throws(() => action("提问", "/menu ask", { prompt: "请回复问题", separateReply: true }), /separateReply/);
+});
+
+test("card resources and mixed buttons survive a plugin reply round trip", () => {
   const menu = message(
     card("模板", "请选择", { resourceKey: "intro", fields: [["数量", "2"]], collapsed: true }),
     buttons(["说明", "help"], button("简短", "short", {
@@ -45,7 +75,7 @@ test("card resources and mixed buttons survive a plugin reply round trip", () =>
       confirmPrompt: "选择简短模板？", confirmText: "选择", cancelText: "返回",
     }), button("详细", "long", { choiceGroup: 1, style: "SECONDARY" })),
   );
-  const [info, actions] = Handle.responseDeserialize(Handle.responseSerialize(menu)).blocks;
+  const [info, actions] = roundTrip(menu).blocks;
   assert.deepEqual(info.card, {
     title: "模板", body: "请选择", fields: [{ label: "数量", value: "2" }], collapsed: true, resource_key: "intro",
   });

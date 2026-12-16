@@ -25,6 +25,17 @@ def prefill(label: str, command: str) -> wire.Cell:
     return wire.Cell(text=label, prefill=command)
 
 
+def action(label: str, command: str, *, prompt: str = "", separate_reply: bool = False) -> wire.Cell:
+    """Request a sender-bound plugin command, optionally after one quoted reply."""
+    if not command or command != command.rstrip():
+        raise ValueError("Action command must be nonempty without trailing whitespace")
+    if prompt and separate_reply:
+        raise ValueError("prompt and separate_reply are mutually exclusive")
+    return wire.Cell(text=label, action=wire.CellAction(
+        command=command, prompt=prompt, separate_reply=separate_reply,
+    ))
+
+
 def card(title: str, body: str = "", *, fields: Sequence[tuple[str, str]] = (),
          collapsed: bool = False, resource_key: str = "") -> wire.Block:
     if resource_key and not re.fullmatch(r"[a-z][a-z0-9_.-]{0,63}", resource_key):

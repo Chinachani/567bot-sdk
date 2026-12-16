@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"regexp"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	pb "github.com/Chinachani/567bot-protocol/bot567/v2"
@@ -37,6 +39,31 @@ func Heading(s string) *pb.Block             { return &pb.Block{Content: &pb.Blo
 func Paragraph(s string) *pb.Block           { return &pb.Block{Content: &pb.Block_Paragraph{Paragraph: s}} }
 func Text(s string) *pb.Cell                 { return &pb.Cell{Text: s} }
 func Prefill(label, command string) *pb.Cell { return &pb.Cell{Text: label, Prefill: command} }
+
+type ActionOptions struct {
+	Prompt        string // Request one quoted text reply before dispatch.
+	SeparateReply bool   // Keep the menu and send the result separately. Requires an empty prompt.
+}
+
+// Action requests a sender-bound plugin command with at most one set of options.
+func Action(label, command string, options ...ActionOptions) (*pb.Cell, error) {
+	if command == "" || strings.TrimRightFunc(command, unicode.IsSpace) != command {
+		return nil, errors.New("action command must be nonempty without trailing whitespace")
+	}
+	var opts ActionOptions
+	if len(options) > 1 {
+		return nil, errors.New("action accepts at most one set of options")
+	}
+	if len(options) == 1 {
+		opts = options[0]
+	}
+	if opts.Prompt != "" && opts.SeparateReply {
+		return nil, errors.New("Prompt and SeparateReply are mutually exclusive")
+	}
+	return &pb.Cell{Text: label, Action: &pb.CellAction{
+		Command: command, Prompt: opts.Prompt, SeparateReply: opts.SeparateReply,
+	}}, nil
+}
 
 func Field(label, value string) *pb.Field { return &pb.Field{Label: label, Value: value} }
 

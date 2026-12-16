@@ -144,7 +144,7 @@ await serveAccountAdapter(path, {
 
 ## 卡片与可选列表
 
-所有 SDK 都支持组合卡片、列表、表格和按钮。使用卡片及列表时在握手声明相应依赖。旧宿主缺少所需能力时插件拒绝启动。以下示例展示同一份选择菜单。填写指令后需要用户自己发送，列表编号不能代替回调。
+所有 SDK 都支持组合卡片、列表、表格和按钮。使用卡片及列表时在握手声明相应依赖。旧宿主缺少所需能力时插件拒绝启动。以下示例展示同一份选择菜单。`prefill` 只填写草稿，需要用户自己发送，列表编号不能代替回调。
 
 ```python
 from bot567 import Plugin, card, item_list, message, prefill
@@ -180,7 +180,61 @@ const menu = message(
 
 若需限制菜单有效期，可在握手中再声明 `message.action_ttl`，Python 使用 `message(..., action_ttl_seconds=120)`，Go 设置 `msg.ActionTtlSeconds = 120`，TypeScript 设置 `msg.action_ttl_seconds = 120`。仅适用于带回调按钮的消息。0 使用默认 300 秒，正整数最多为 300。
 
-若依赖宿主自动分页，在同一能力列表加入 `message.pagination`。照常返回完整的 `message`，不要为翻页注册业务处理器。宿主先校验全部草稿和按钮，再按当前接入的容量拆分列表项和表格行。短消息没有翻页控件。已用的按钮不会因返回前一页而恢复。每块列表和表格最多 30 项或行，整份回复最多 32 个块、32768 字节。对于更大的数据集，用查询条件或业务游标限定返回范围。
+若依赖宿主自动分页，在同一能力列表加入 `message.pagination`。照常返回完整的 `message`，不要为翻页注册业务处理器。宿主先校验全部草稿和按钮，再按当前接入的容量拆分列表项和表格行。短消息没有翻页控件。已用的 `Button.handler` 不会因返回前一页而恢复。每块列表和表格最多 30 项或行，整份回复最多 32 个块、32768 字节。对于更大的数据集，用查询条件或业务游标限定返回范围。
+
+### 列表项与表格单元格的命令动作
+
+使用 `action` 时，在 Python 的 `required_features`、Go 的 `RequiredFeatures` 或 TypeScript 的 `requiredFeatures` 中加入 `message.cell_action.v1`。以下列表还需声明 `message.list`。能力声明只检查宿主支持情况，不授予命令权限。示例假设本插件已注册并获准使用 `/menu`。
+
+每个单元格只能选 `action` 或 `prefill` 之一。旧草稿即使包含完整命令也不会自动执行。宿主要求标签和提示各不超过 64 字，命令限本插件已授权的单行指令，首尾不留空白，最多 256 字。补参数前缀最多 254 字，合并后最多 256 字。`message.text_only.v1` 表示账号强制纯文本，应提供直接发送指令的用法。
+
+Telegram 每页最多 24 个单元格动作，含此类动作的菜单只保存在当前进程内。点「关闭菜单」会删除本人打开的当前机器人菜单。默认 5 分钟有效。翻页不续期，旧提示随之失效。预览和输入按钮在当前页各可用一次，重新打开该页时重新生成。插件只能收到命令文本，不能指定编辑或删除目标，也不能用这类动作提交 `private_update`。
+
+| 用法 | Telegram 上的行为 |
+| --- | --- |
+| 默认 | 仅发起菜单的用户本人点击后执行本插件已授权的命令，结果更新原卡 |
+| `separate_reply=true` | 本人点击后保留原卡，另发结果，适合预览或媒体 |
+| `prompt` 非空 | 本人点击后收到专属提示。仅接受本人引用该提示的一次文字回复，按 `command + " " + 用户文本` 触发命令。此时禁止开启 `separate_reply` |
+
+QQ、OneBot 和纯文本场景降级为输入草稿或命令文本，用户自行发送。提示模式由宿主补上并保留末尾的一个空格。例如 `command` 传 `"/menu ask"`，降级后为 `"/menu ask "`，在 Telegram 引用提示回复“天气”则触发 `/menu ask 天气`。
+
+```python
+from bot567 import action, item_list, message
+
+menu = message(item_list([
+    action("刷新", "/menu"),
+    action("预览", "/menu preview", separate_reply=True),
+    action("提问", "/menu ask", prompt="请回复问题"),
+]))
+```
+
+Go 的 `Action` 可省略选项，或传入一个 `ActionOptions`。在 `OnEvent` 中先检查返回的 `error`。
+
+```go
+refresh, err := bot.Action("刷新", "/menu")
+if err != nil {
+    return nil, err
+}
+preview, err := bot.Action("预览", "/menu preview", bot.ActionOptions{SeparateReply: true})
+if err != nil {
+    return nil, err
+}
+ask, err := bot.Action("提问", "/menu ask", bot.ActionOptions{Prompt: "请回复问题"})
+if err != nil {
+    return nil, err
+}
+return bot.Message(bot.ItemList(false, refresh, preview, ask)), nil
+```
+
+```ts
+import { action, itemList, message } from "@567bot/sdk";
+
+const menu = message(itemList([
+  action("刷新", "/menu"),
+  action("预览", "/menu preview", { separateReply: true }),
+  action("提问", "/menu ask", { prompt: "请回复问题" }),
+]));
+```
 
 ### 卡片预置素材与按钮选项
 
