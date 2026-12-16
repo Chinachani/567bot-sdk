@@ -1,5 +1,6 @@
 // Executed as a separate process by the host interoperability tests.
 import {
+  action, photoActions, type Media, type PhotoActions,
   buttons, card, heading, itemList, message, paragraph, prefill, replyImage, serveAccountAdapter, servePlugin, table, media, withPrivateState,
 } from "@567bot/sdk";
 import { randomUUID } from "node:crypto";
@@ -89,7 +90,27 @@ process.once("SIGINT", () => lifetime.abort());
 const [, , socket, kind] = process.argv;
 if (!socket) throw new Error("Missing socket");
 
-if (kind === "image-adapter" || kind === "adapter") {
+if (kind === "photo-plugin") {
+  await servePlugin(socket, {
+    id: "plugin.example.photo", commands: ["/menu"], handlers: [],
+    requiredFeatures: ["message.media_stream", "message.photo_actions.v1"],
+    handle(event): Media {
+      const enabled: boolean = event.photo_actions;
+      const command = event.text === "/menu foreign" ? "/menu2 ask" : "/menu ask";
+      const actions: PhotoActions = photoActions([
+        [action("预览", "/menu preview", { separateReply: true })],
+        [action("提问", command, { prompt: "请回复问题" })],
+      ], { caption: "图片", replyAction: 2, actionTtlSeconds: 120 });
+      if (event.text === "/menu invalid") actions.reply_action = 1;
+      if (event.text === "/menu text") return media("a.txt", "text/plain", Buffer.of(1), actions);
+      if (event.text === "/menu gif") return media("a.gif", "image/gif", Buffer.of(1), actions);
+      if (event.text === "/menu jpeg") return media("a.jpg", "image/jpeg", Buffer.of(1), actions);
+      if (event.text === "/menu plain") return palette();
+      if (!enabled) event.photo_actions = true; // A handler cannot grant itself photo controls.
+      return { ...palette(), actions };
+    },
+  }, lifetime.signal);
+} else if (kind === "image-adapter" || kind === "adapter") {
   const withImage = kind === "image-adapter";
   const base = { conversation: { scene: "PRIVATE", id: "300" }, sender_id: "300", connection_id: "session" } as const;
   let reference = "";

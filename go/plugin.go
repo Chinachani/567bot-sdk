@@ -35,6 +35,7 @@ type Media struct {
 	Name, MIME string
 	Size       uint32
 	Source     io.ReadCloser
+	Actions    *pb.PhotoActions // Optional on plugin PNG/JPEG replies only.
 }
 
 func (p *Plugin) Handshake(_ context.Context, h *pb.Hello) (*pb.Manifest, error) {
@@ -66,6 +67,11 @@ func (p *Plugin) HandleStream(e *pb.Event, s grpc.ServerStreamingServer[pb.Reply
 	if !p.allowed(e) || p.OnStream == nil || len(e.MediaLimits) == 0 {
 		return status.Error(codes.PermissionDenied, "stream unavailable")
 	}
+	allowPhoto := e.PhotoActions
+	limits := make(map[string]uint32, len(e.MediaLimits))
+	for _, limit := range e.MediaLimits {
+		limits[limit.GetMime()] = max(limits[limit.GetMime()], limit.GetMaxBytes())
+	}
 	msg, media, err := p.OnStream(s.Context(), e)
 	if media != nil && media.Source != nil {
 		defer media.Source.Close()
@@ -76,16 +82,32 @@ func (p *Plugin) HandleStream(e *pb.Event, s grpc.ServerStreamingServer[pb.Reply
 	if msg != nil {
 		return s.Send(&pb.ReplyFrame{Content: &pb.ReplyFrame_Message{Message: msg}})
 	}
-	for _, limit := range e.MediaLimits {
-		if limit.Mime == media.MIME && media.Size > 0 && media.Size <= limit.MaxBytes && media.Source != nil {
-			header := &pb.MediaHeader{Name: media.Name, Mime: media.MIME, Size: media.Size}
-			if stream.Send(s.Context(), header, media.Source, s.Send) != nil {
-				return status.Error(codes.Internal, "media incomplete")
+	if media.Size == 0 || media.Size > limits[media.MIME] || media.Source == nil {
+		return status.Error(codes.InvalidArgument, "media unavailable")
+	}
+	header := &pb.MediaHeader{Name: media.Name, Mime: media.MIME, Size: media.Size}
+	send := s.Send
+	if actions := media.Actions; actions != nil {
+		if !allowPhoto {
+			return status.Error(codes.PermissionDenied, "photo actions unavailable")
+		}
+		if media.MIME != "image/png" && media.MIME != "image/jpeg" {
+			return status.Error(codes.InvalidArgument, "unsupported photo type")
+		}
+		if len(p.Commands) == 0 || validatePhotoActions(actions, p.Commands) != nil {
+			return status.Error(codes.InvalidArgument, "invalid photo actions")
+		}
+		send = func(frame *pb.ReplyFrame) error {
+			if h := frame.GetMedia(); h != nil {
+				frame = &pb.ReplyFrame{Content: &pb.ReplyFrame_Photo{Photo: &pb.PhotoReply{Media: h, Actions: actions}}}
 			}
-			return nil
+			return s.Send(frame)
 		}
 	}
-	return status.Error(codes.InvalidArgument, "media unavailable")
+	if stream.Send(s.Context(), header, media.Source, send) != nil {
+		return status.Error(codes.Internal, "media incomplete")
+	}
+	return nil
 }
 
 func (p *Plugin) Serve(ctx context.Context, path string) error {

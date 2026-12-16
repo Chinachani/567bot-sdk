@@ -11,6 +11,8 @@ from typing import BinaryIO
 
 import grpc
 
+from .v2 import runtime_pb2 as wire
+
 
 @dataclass(frozen=True)
 class Media:
@@ -19,10 +21,12 @@ class Media:
     mime: str
     size: int
     source: BinaryIO
+    actions: wire.PhotoActions | None = None
 
     @classmethod
-    def from_bytes(cls, name: str, mime: str, data: bytes):
-        return cls(name, mime, len(data), io.BytesIO(data))
+    def from_bytes(cls, name: str, mime: str, data: bytes, *,
+                   actions: wire.PhotoActions | None = None) -> "Media":
+        return cls(name, mime, len(data), io.BytesIO(data), actions=actions)
 
 
 def serve(path: str, worker, register) -> None:

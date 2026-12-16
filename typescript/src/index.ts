@@ -8,6 +8,8 @@ import { shutdown } from "./shutdown.js";
 import { chunkSize } from "./receive-media.js";
 import { accountHandlers, type AccountAdapterOptions } from "./account-adapter.js";
 import { imageSourceHeader } from "./image-source.js";
+import { validatePhotoActions } from "./photo-actions.js";
+import type { PhotoActions } from "./generated/bot567/v2/PhotoActions.js";
 import type { ProtoGrpcType } from "./generated/runtime.js";
 import type { AdapterHandlers } from "./generated/bot567/v2/Adapter.js";
 import type { PluginHandlers } from "./generated/bot567/v2/Plugin.js";
@@ -18,7 +20,8 @@ import type { Message } from "./generated/bot567/v2/Message.js";
 import type { ReplyFrame } from "./generated/bot567/v2/ReplyFrame.js";
 import type { Cell } from "./generated/bot567/v2/Cell.js";
 
-export type { AccountAdapterOptions, AdapterHandlers, Block, Button, Cell, Event, Message };
+export type { AccountAdapterOptions, AdapterHandlers, Block, Button, Cell, Event, Message, PhotoActions };
+export { photoActions, type PhotoActionOptions } from "./photo-actions.js";
 export type { CellAction } from "./generated/bot567/v2/CellAction.js";
 export { ButtonStyle };
 export { readImageInput, type ImageInput } from "./image-input.js";
@@ -150,10 +153,13 @@ export interface Media {
   mime: string;
   size: number;
   source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
+  actions?: PhotoActions;
 }
 
-export function media(name: string, mime: string, data: Uint8Array): Media {
-  return { name, mime, size: data.byteLength, source: [data] };
+export function media(name: string, mime: string, data: Uint8Array, actions?: PhotoActions): Media {
+  const result: Media = { name, mime, size: data.byteLength, source: [data] };
+  if (actions !== undefined) result.actions = actions;
+  return result;
 }
 
 // Transport framing only. Claim a scoped reference before reading any bytes.
@@ -193,7 +199,10 @@ async function writeImage(
   }
 }
 
-async function sendFrames(call: grpc.ServerWritableStream<Event, ReplyFrame>, reply: Message | Media, signal: AbortSignal) {
+async function sendFrames(
+  call: grpc.ServerWritableStream<Event, ReplyFrame>, reply: Message | Media, signal: AbortSignal,
+  commands: readonly string[], allowPhoto: boolean, limits: Event["media_limits"],
+) {
   const write = async (frame: ReplyFrame) => {
     signal.throwIfAborted();
     if (!call.write(frame)) await once(call, "drain", { signal });
@@ -202,12 +211,21 @@ async function sendFrames(call: grpc.ServerWritableStream<Event, ReplyFrame>, re
     await write({ message: reply });
     return;
   }
-  const { name, mime, size, source } = reply;
+  const { name, mime, size, source, actions } = reply;
   if (!Number.isSafeInteger(size) || size <= 0 ||
-      !call.request.media_limits.some(l => l.mime === mime && size <= (l.max_bytes ?? 0))) {
+      !limits.some(l => l.mime === mime && size <= (l.max_bytes ?? 0))) {
     throw new Error("Unsupported media");
   }
-  await write({ media: { name, mime, size } });
+  const header = { name, mime, size };
+  if (actions === undefined) {
+    await write({ media: header });
+  } else {
+    if (!allowPhoto || (mime !== "image/png" && mime !== "image/jpeg")) {
+      throw new Error("Photo actions unavailable");
+    }
+    validatePhotoActions(actions, commands);
+    await write({ photo: { media: header, actions } });
+  }
   const hash = createHash("sha256");
   let chunk = Buffer.alloc(Math.min(size, chunkSize)), used = 0, left = size;
   for await (const data of source) {
@@ -346,7 +364,10 @@ export async function servePlugin(path: string, options: PluginOptions, signal: 
       const request = AbortSignal.any([signal, controller.signal]);
       try {
         if (call.cancelled) return;
-        await sendFrames(call, await handle(call.request, request), request);
+        const allowPhoto = call.request.photo_actions;
+        const limits = call.request.media_limits.map(limit => ({ ...limit }));
+        const reply = await handle(call.request, request);
+        await sendFrames(call, reply, request, commands, allowPhoto, limits);
         if (!call.cancelled) call.end();
       } catch {
         if (!call.cancelled) fail(grpc.status.INTERNAL);

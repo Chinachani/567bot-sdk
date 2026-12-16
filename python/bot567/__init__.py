@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 import grpc
 
 from ._image_input import read_image_input
+from ._photo_actions import photo_actions, validate_photo_actions as _validate_photo_actions
 from ._worker import Media, serve as _serve
 from .adapter import Adapter
 from .v2 import runtime_pb2 as wire
@@ -156,17 +157,29 @@ class Plugin(rpc.PluginServicer):
     def HandleStream(self, request, context):
         if not request.media_limits:
             context.abort(grpc.StatusCode.PERMISSION_DENIED, "Media unavailable")
+        allow_photo = request.photo_actions
+        limits = [(limit.mime, limit.max_bytes) for limit in request.media_limits]
         response = self._dispatch(request, context)
         if not isinstance(response, Media):
             yield wire.ReplyFrame(message=response)
             return
         with response.source as src:
             left = response.size
-            if not any(x.mime == response.mime and 0 < left <= x.max_bytes
-                       for x in request.media_limits):
+            if not any(mime == response.mime and 0 < left <= maximum for mime, maximum in limits):
                 context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Unsupported media")
-            yield wire.ReplyFrame(media=wire.MediaHeader(
-                name=response.name, mime=response.mime, size=left))
+            header = wire.MediaHeader(name=response.name, mime=response.mime, size=left)
+            if response.actions is None:
+                yield wire.ReplyFrame(media=header)
+            else:
+                if not allow_photo:
+                    context.abort(grpc.StatusCode.PERMISSION_DENIED, "Photo actions unavailable")
+                if response.mime not in ("image/png", "image/jpeg"):
+                    context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Unsupported photo type")
+                try:
+                    _validate_photo_actions(response.actions, self.manifest.commands)
+                except ValueError:
+                    context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid photo actions")
+                yield wire.ReplyFrame(photo=wire.PhotoReply(media=header, actions=response.actions))
             digest = hashlib.sha256()
             while left and context.is_active():
                 n = min(32768, left)

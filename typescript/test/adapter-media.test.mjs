@@ -106,6 +106,40 @@ test("local worker negotiates media, keeps text delivery and accepts independent
   watch.cancel();
 });
 
+test("plugin photo frames replace just the header and reject invalid replies before sending", { timeout: 15000 }, async t => {
+  const plugin = await worker(t, "photo-plugin", Plugin);
+  const call = (text, mime = "image/png", photo_actions = true, max_bytes = 1024 * 1024) =>
+    plugin.HandleStream({ text, photo_actions, media_limits: [{ mime, max_bytes }] });
+  const ordinary = await Array.fromAsync(call("/menu plain"));
+  const photo = await Array.fromAsync(call("/menu photo"));
+  assert.equal(ordinary[0].content, "media");
+  assert.equal(photo[0].content, "photo");
+  assert.equal(photo[0].media, undefined);
+  assert.deepEqual(photo[0].photo.media, ordinary[0].media);
+  const controls = photo[0].photo.actions;
+  assert.equal(controls.caption, "图片");
+  assert.equal(controls.reply_action, 2);
+  assert.equal(controls.action_ttl_seconds, 120);
+  assert.equal(controls.rows[0].cells[0].action.separate_reply, true);
+  assert.equal(controls.rows[1].cells[0].action.prompt, "请回复问题");
+  assert.deepEqual(photo.slice(1), ordinary.slice(1));
+  const chunks = photo.slice(1, -1).map(f => f.chunk);
+  assert.ok(chunks.length > 1);
+  assert.deepEqual(photo.at(-1).sha256, createHash("sha256").update(Buffer.concat(chunks)).digest());
+  const jpeg = await Array.fromAsync(call("/menu jpeg", "image/jpeg"));
+  assert.equal(jpeg[0].photo.media.mime, "image/jpeg");
+  for (const args of [
+    ["/menu photo", "image/png", false], ["/menu photo", "image/png", true, 1],
+    ["/menu text", "text/plain"], ["/menu gif", "image/gif"], ["/menu invalid"], ["/menu foreign"],
+  ]) {
+    const received = [];
+    await assert.rejects(async () => {
+      for await (const frame of call(...args)) received.push(frame);
+    }, { code: grpc.status.INTERNAL, details: "Stream unavailable" });
+    assert.deepEqual(received, []);
+  }
+});
+
 test("local worker rejects foreign routes, malformed PNG, unknown headers and invalid framing", { timeout: 15000 }, async t => {
   const adapter = await worker(t, "adapter", Adapter);
   const watch = await subscribe(adapter);

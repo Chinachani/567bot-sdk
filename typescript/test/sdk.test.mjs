@@ -4,7 +4,8 @@ import { test } from "node:test";
 import { loadFileDescriptorSetFromBuffer } from "@grpc/proto-loader";
 import { shutdown } from "../dist/shutdown.js";
 import {
-  action, button, buttons, ButtonStyle, card, heading, itemList, message, paragraph, prefill, quoteSource, servePlugin, table,
+  action, button, buttons, ButtonStyle, card, heading, itemList, media, message, paragraph, photoActions,
+  prefill, quoteSource, servePlugin, table,
 } from "@567bot/sdk";
 
 test("a quote requests only the original source", () => {
@@ -65,6 +66,32 @@ test("cell actions reject invalid commands and separate replies with prompts", (
     assert.throws(() => action("操作", command), /command/);
   }
   assert.throws(() => action("提问", "/menu ask", { prompt: "请回复问题", separateReply: true }), /separateReply/);
+});
+
+test("photo action bounds, row-major prompt selection and ordinary media shape", () => {
+  const view = action("预览", "/menu preview", { separateReply: true });
+  const ask = action("提问", "/menu ask", { prompt: "请回复问题" });
+  const rows = Array.from({ length: 8 }, () => [view, view, ask]);
+  const controls = photoActions(rows, { caption: "😀".repeat(128), replyAction: 24, actionTtlSeconds: 300 });
+  assert.equal(controls.reply_action, 24);
+  assert.deepEqual(photoActions([[ask]]), {
+    rows: [{ cells: [ask] }], caption: "", reply_action: 0, action_ttl_seconds: 0,
+  });
+  const bytes = Buffer.of(1);
+  assert.deepEqual(media("a.png", "image/png", bytes), {
+    name: "a.png", mime: "image/png", size: 1, source: [bytes],
+  });
+  for (const invalid of [
+    [], [[]], [...rows, [ask]], [[...rows[0], view, view]], [...rows.slice(1), [view, view, view, view]],
+    [[null]], [[{ text: "文字" }]], [[prefill("草稿", "/menu ")]], [[{ ...ask, prefill: "/menu " }]],
+    [[{ ...ask, text: "字".repeat(33) }]],
+    [[{ ...ask, action: { ...ask.action, separate_reply: true } }]], [[action("标签", "/menu\nnext")]],
+  ]) assert.throws(() => photoActions(invalid));
+  for (const options of [
+    { caption: "a\nb" }, { caption: "a\u2028b" }, { caption: "a\u202eb" }, { caption: "😀".repeat(129) }, { caption: null },
+    { replyAction: 1 }, { replyAction: 3 }, { replyAction: -1 }, { replyAction: true },
+    { actionTtlSeconds: 301 }, { actionTtlSeconds: 1.5 },
+  ]) assert.throws(() => photoActions([[view, ask]], options));
 });
 
 test("card resources and mixed buttons survive a plugin reply round trip", () => {

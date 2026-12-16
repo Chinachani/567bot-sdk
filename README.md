@@ -393,6 +393,71 @@ TypeScript 在 `requiredFeatures` 中加入同一能力，检查 `event.media_li
 
 生成的文件只发送给原账号、原会话和原话题。SDK 不接受路径、URL 或平台文件 ID。QQ、Telegram、OneBot 的大小和类型限制由宿主按平台能力列出，未知回执不自动重发。
 
+### 发送带动作的图片
+
+依赖图片动作的插件在握手中声明 `message.media_stream`、`message.cell_action.v1` 和 `message.photo_actions.v1`。能力声明不授予发送媒体或执行命令的权限。每次调用都要检查 `event.photo_actions`（Go 用 `event.GetPhotoActions()`）以及 `media_limits`。仅允许本次额度内的 `image/png` 和 `image/jpeg`。未开放图片动作时，可省略 `actions` 发送普通图片。没有可用的图片额度时，返回文字消息。
+
+每图可放 1 至 8 行，每行 1 至 4 个 `Cell.action`，合计最多 24 个，按钮标签最多 32 字。每个动作都须指向本插件已注册且获准使用的命令，不能混入草稿或纯文本单元格。`caption` 可省略，填写时限单行纯文本，最多 128 字。`action_ttl_seconds` 为 0 时使用默认的 300 秒，也可设置为 1 至 300 秒。翻页和引用回复不会延长原有期限。
+
+`reply_action` 默认为 0，关闭直接引用图片回复。正数按从上到下、每行从左到右的顺序从 1 开始计数，须选中一个带 `prompt` 的动作。仅发起人可以直接引用图片发送文字，也可以点击该动作后引用提示回复。两条路径共用一次回复机会。以下示例中，直接引用图片回复“春天”会触发 `/menu ask 春天`。
+
+假设插件已获准使用 `/menu`，且已检查 `png` 的字节数在本次 PNG 额度内。Python 的 `photo_actions()` 返回 `wire.PhotoActions`，可传给 `Media.from_bytes` 或流式构造函数 `Media(..., actions=controls)`。
+
+```python
+from bot567 import Media, action, photo_actions
+
+def preview(event, png: bytes):
+    controls = None
+    if event.photo_actions:
+        controls = photo_actions([
+            [action("刷新", "/menu")],
+            [action("提问", "/menu ask", prompt="请回复问题")],
+        ], caption="预览", reply_action=2, action_ttl_seconds=120)
+    return Media.from_bytes("preview.png", "image/png", png, actions=controls)
+```
+
+Go 在 `OnStream` 中给 `Media.Actions` 赋值。示例使用 `bytes`、`io`，SDK 和协议包的导入名分别为 `bot`、`pb`。构造 `Media` 时使用字段名，旧版按位置初始化的代码需改用具名字段。
+
+```go
+var controls *pb.PhotoActions
+if event.GetPhotoActions() {
+    refresh, err := bot.Action("刷新", "/menu")
+    if err != nil {
+        return nil, nil, err
+    }
+    ask, err := bot.Action("提问", "/menu ask", bot.ActionOptions{Prompt: "请回复问题"})
+    if err != nil {
+        return nil, nil, err
+    }
+    controls, err = bot.PhotoActions([]*pb.Row{bot.Row(refresh), bot.Row(ask)}, bot.PhotoActionOptions{
+        Caption: "预览", ReplyAction: 2, ActionTTLSeconds: 120,
+    })
+    if err != nil {
+        return nil, nil, err
+    }
+}
+return nil, &bot.Media{
+    Name: "preview.png", MIME: "image/png", Size: uint32(len(png)),
+    Source: io.NopCloser(bytes.NewReader(png)), Actions: controls,
+}, nil
+```
+
+TypeScript 可将 `photoActions()` 的结果传给 `media()` 的第四个参数，或放在流式对象的 `actions` 字段。
+
+```ts
+import { action, media, photoActions, type Event } from "@567bot/sdk";
+
+function preview(event: Event, png: Uint8Array) {
+  const controls = event.photo_actions ? photoActions([
+    [action("刷新", "/menu")],
+    [action("提问", "/menu ask", { prompt: "请回复问题" })],
+  ], { caption: "预览", replyAction: 2, actionTtlSeconds: 120 }) : undefined;
+  return media("preview.png", "image/png", png, controls);
+}
+```
+
+SDK 在发送前复核动作和当前事件的限制。校验失败时终止流。带动作图片的 `HandleStream` 首帧是独立的 `photo`，包含 `media` 和 `actions`。普通媒体使用 `media` 首帧。两者后续都按 32768 字节分块，末块可较短，最后发送图片或文件原始字节的 SHA-256。
+
 ## 运行边界
 
 默认目录权限为 0700，需由当前用户持有。SDK 不提供不可信代码隔离或平台登录，插件不得读取平台凭据或直接访问宿主数据库。

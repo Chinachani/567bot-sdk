@@ -66,7 +66,7 @@ class Conversation(_message.Message):
     def __init__(self, scene: _Optional[_Union[Scene, str]] = ..., id: _Optional[str] = ..., topic_id: _Optional[str] = ...) -> None: ...
 
 class Event(_message.Message):
-    __slots__ = ("account", "conversation", "event_id", "sender_id", "text", "handler", "preferred_language", "image_handle", "media_limits", "private_state", "message_context", "image_input")
+    __slots__ = ("account", "conversation", "event_id", "sender_id", "text", "handler", "preferred_language", "image_handle", "media_limits", "private_state", "message_context", "image_input", "photo_actions")
     ACCOUNT_FIELD_NUMBER: _ClassVar[int]
     CONVERSATION_FIELD_NUMBER: _ClassVar[int]
     EVENT_ID_FIELD_NUMBER: _ClassVar[int]
@@ -79,6 +79,7 @@ class Event(_message.Message):
     PRIVATE_STATE_FIELD_NUMBER: _ClassVar[int]
     MESSAGE_CONTEXT_FIELD_NUMBER: _ClassVar[int]
     IMAGE_INPUT_FIELD_NUMBER: _ClassVar[int]
+    PHOTO_ACTIONS_FIELD_NUMBER: _ClassVar[int]
     account: Account
     conversation: Conversation
     event_id: str
@@ -91,7 +92,8 @@ class Event(_message.Message):
     private_state: PrivateState
     message_context: MessageContext
     image_input: ImageInput
-    def __init__(self, account: _Optional[_Union[Account, _Mapping]] = ..., conversation: _Optional[_Union[Conversation, _Mapping]] = ..., event_id: _Optional[str] = ..., sender_id: _Optional[str] = ..., text: _Optional[str] = ..., handler: _Optional[str] = ..., preferred_language: _Optional[str] = ..., image_handle: _Optional[str] = ..., media_limits: _Optional[_Iterable[_Union[MediaLimit, _Mapping]]] = ..., private_state: _Optional[_Union[PrivateState, _Mapping]] = ..., message_context: _Optional[_Union[MessageContext, _Mapping]] = ..., image_input: _Optional[_Union[ImageInput, _Mapping]] = ...) -> None: ...
+    photo_actions: bool
+    def __init__(self, account: _Optional[_Union[Account, _Mapping]] = ..., conversation: _Optional[_Union[Conversation, _Mapping]] = ..., event_id: _Optional[str] = ..., sender_id: _Optional[str] = ..., text: _Optional[str] = ..., handler: _Optional[str] = ..., preferred_language: _Optional[str] = ..., image_handle: _Optional[str] = ..., media_limits: _Optional[_Iterable[_Union[MediaLimit, _Mapping]]] = ..., private_state: _Optional[_Union[PrivateState, _Mapping]] = ..., message_context: _Optional[_Union[MessageContext, _Mapping]] = ..., image_input: _Optional[_Union[ImageInput, _Mapping]] = ..., photo_actions: _Optional[bool] = ...) -> None: ...
 
 class ImageInput(_message.Message):
     __slots__ = ("jpeg", "unavailable")
@@ -169,19 +171,41 @@ class MediaHeader(_message.Message):
     size: int
     def __init__(self, mime: _Optional[str] = ..., name: _Optional[str] = ..., size: _Optional[int] = ...) -> None: ...
 
+class PhotoActions(_message.Message):
+    __slots__ = ("rows", "caption", "reply_action", "action_ttl_seconds")
+    ROWS_FIELD_NUMBER: _ClassVar[int]
+    CAPTION_FIELD_NUMBER: _ClassVar[int]
+    REPLY_ACTION_FIELD_NUMBER: _ClassVar[int]
+    ACTION_TTL_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    rows: _containers.RepeatedCompositeFieldContainer[Row]
+    caption: str
+    reply_action: int
+    action_ttl_seconds: int
+    def __init__(self, rows: _Optional[_Iterable[_Union[Row, _Mapping]]] = ..., caption: _Optional[str] = ..., reply_action: _Optional[int] = ..., action_ttl_seconds: _Optional[int] = ...) -> None: ...
+
+class PhotoReply(_message.Message):
+    __slots__ = ("media", "actions")
+    MEDIA_FIELD_NUMBER: _ClassVar[int]
+    ACTIONS_FIELD_NUMBER: _ClassVar[int]
+    media: MediaHeader
+    actions: PhotoActions
+    def __init__(self, media: _Optional[_Union[MediaHeader, _Mapping]] = ..., actions: _Optional[_Union[PhotoActions, _Mapping]] = ...) -> None: ...
+
 class ReplyFrame(_message.Message):
-    __slots__ = ("message", "media", "chunk", "sha256", "route")
+    __slots__ = ("message", "media", "chunk", "sha256", "route", "photo")
     MESSAGE_FIELD_NUMBER: _ClassVar[int]
     MEDIA_FIELD_NUMBER: _ClassVar[int]
     CHUNK_FIELD_NUMBER: _ClassVar[int]
     SHA256_FIELD_NUMBER: _ClassVar[int]
     ROUTE_FIELD_NUMBER: _ClassVar[int]
+    PHOTO_FIELD_NUMBER: _ClassVar[int]
     message: Message
     media: MediaHeader
     chunk: bytes
     sha256: bytes
     route: Delivery
-    def __init__(self, message: _Optional[_Union[Message, _Mapping]] = ..., media: _Optional[_Union[MediaHeader, _Mapping]] = ..., chunk: _Optional[bytes] = ..., sha256: _Optional[bytes] = ..., route: _Optional[_Union[Delivery, _Mapping]] = ...) -> None: ...
+    photo: PhotoReply
+    def __init__(self, message: _Optional[_Union[Message, _Mapping]] = ..., media: _Optional[_Union[MediaHeader, _Mapping]] = ..., chunk: _Optional[bytes] = ..., sha256: _Optional[bytes] = ..., route: _Optional[_Union[Delivery, _Mapping]] = ..., photo: _Optional[_Union[PhotoReply, _Mapping]] = ...) -> None: ...
 
 class Message(_message.Message):
     __slots__ = ("blocks", "action_ttl_seconds", "private_update", "quote_source")
